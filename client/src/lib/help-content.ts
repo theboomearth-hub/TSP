@@ -21,7 +21,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
       "If Pundit asks one question, tap an answer or skip it.",
       "Pundit finds sources, topics, people and companies in today's news and saves them for you.",
       "Prefer to pick everything yourself? Choose I'd rather choose each source myself.",
-      "Draft a post from the first story, or go to your dashboard.",
+      "When Pundit has saved your setup, your workspace opens and your first stories arrive there.",
     ],
     tips: [
       "You can change your focus, sources and voice later in Settings → Content.",
@@ -282,7 +282,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
     steps: [
       "Go to Settings → Content, check Voice & focus describes your work, then select Rebuild my topics from this.",
       "Mark off-topic stories Not relevant and say why: Pundit shows fewer like them.",
-      "Use Quick settings → What we've learned to see and undo what Pundit learned.",
+      "Open your account menu (your initials, top right) → Quick settings → What we've learned to see and undo what Pundit learned.",
     ],
     tips: ["Copies of the same press release are shown once; paid-PR networks and celebrity sites are left out."],
     routes: [{ path: "/dashboard/settings", tab: "content" }],

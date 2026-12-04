@@ -30,9 +30,9 @@ export function UnderstandingCard({ compact = false, status, understanding, disa
   if (compact && understanding && !editing) {
     const line = [understanding.role, understanding.industry, understanding.region, understanding.audience].filter(Boolean).join(" · ");
     return (
-      <section aria-label="What the agent understood" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-dashed px-3 py-2 text-sm">
+      <section aria-label="What the agent understood" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-card border border-dashed px-4 py-2 text-sm">
         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]"><span className="text-muted-foreground">I understood: </span>{line}{understanding.focusAreas.length ? ` · ${understanding.focusAreas.join(", ")}` : ""}</span>
-        <Button type="button" variant="ghost" size="sm" onClick={() => setEditing(true)} disabled={disabled}>Edit</Button>
+        <Button type="button" variant="ghost" size="sm" className="rounded-full px-3" onClick={() => setEditing(true)} disabled={disabled}>Edit</Button>
       </section>
     );
   }
@@ -44,7 +44,7 @@ export function UnderstandingCard({ compact = false, status, understanding, disa
   };
 
   return (
-    <section aria-label="What the agent understood" className="space-y-3 rounded-lg border border-dashed p-4">
+    <section aria-label="What the agent understood" className="space-y-3 rounded-card border border-dashed p-4">
       <p className="flex items-center gap-2 text-sm font-medium"><Sparkles className="h-4 w-4 shrink-0 text-primary" />
         {understanding ? "Here's what I understood" : "The agent"}
       </p>
@@ -53,13 +53,13 @@ export function UnderstandingCard({ compact = false, status, understanding, disa
       )}
       {status === "loading" && (
         <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Sparkles className="h-4 w-4 shrink-0 animate-pulse" />{understanding ? "Updating what I understood…" : "Reading your focus…"}
+          <Sparkles className="h-4 w-4 shrink-0" />{understanding ? "Updating what I understood…" : "Reading your focus…"}
         </p>
       )}
       {status === "error" && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
           <span>I couldn't read your focus just now. You can still build your setup.</span>
-          <Button type="button" variant="outline" size="sm" onClick={onRetry} disabled={disabled}>Try again</Button>
+          <Button type="button" variant="outline" size="sm" className="rounded-full px-4" onClick={onRetry} disabled={disabled}>Try again</Button>
         </div>
       )}
       {understanding && (
@@ -96,16 +96,16 @@ export function UnderstandingCard({ compact = false, status, understanding, disa
               <div className="flex gap-2">
                 <Input aria-label="Add a focus area" value={newArea} maxLength={40} disabled={disabled} placeholder="Add a focus area…"
                   onChange={event => setNewArea(event.target.value)} onKeyDown={event => event.key === "Enter" && addArea()} />
-                <Button type="button" variant="outline" onClick={addArea} disabled={disabled || !newArea.trim()}>Add focus area</Button>
+                <Button type="button" variant="outline" className="rounded-full px-4" onClick={addArea} disabled={disabled || !newArea.trim()}>Add focus area</Button>
               </div>
             )}
           </div>
           {understanding.question && (
-            <div className="space-y-2 rounded-md bg-muted/50 p-3">
+            <div className="space-y-2 rounded-card bg-muted/50 p-4">
               <p className="text-sm font-medium">{understanding.question.text}</p>
               <div className="flex flex-wrap gap-2">
                 {understanding.question.options.map(option => (
-                  <Button key={option} type="button" variant="outline" size="sm" disabled={disabled || status === "loading"}
+                  <Button key={option} type="button" variant="outline" size="sm" className="rounded-full px-4" disabled={disabled || status === "loading"}
                     onClick={() => onAnswer(understanding.question!.text, option)}>{option}</Button>
                 ))}
               </div>
@@ -113,7 +113,7 @@ export function UnderstandingCard({ compact = false, status, understanding, disa
                 <Input aria-label="Or type your answer" value={typedAnswer} maxLength={200} disabled={disabled} placeholder="Or type your answer…"
                   onChange={event => setTypedAnswer(event.target.value)}
                   onKeyDown={event => { if (event.key === "Enter" && typedAnswer.trim()) onAnswer(understanding.question!.text, typedAnswer.trim()); }} />
-                <Button type="button" variant="outline" disabled={disabled || !typedAnswer.trim() || status === "loading"}
+                <Button type="button" variant="outline" className="rounded-full px-4" disabled={disabled || !typedAnswer.trim() || status === "loading"}
                   onClick={() => onAnswer(understanding.question!.text, typedAnswer.trim())}>Answer</Button>
               </div>
             </div>

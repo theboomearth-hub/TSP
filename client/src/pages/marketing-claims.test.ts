@@ -24,10 +24,47 @@ const staleClaims: [RegExp, string][] = [
   [/by 2025/, "a date already in the past"],
 ];
 
+// We sell your take on today's news, grounded and safe: never reach, virality or social proof
+// we don't have. There are no testimonials, logos, user counts or ratings to show.
+const unbackedClaims: [RegExp, string][] = [
+  [/viral/i, "a promise of virality (if a page must say it, add that exact phrase to ALLOWED_PHRASES)"],
+  [/\b\d+(\.\d+)?\s?[x×]\s+(more\s+)?(reach|engagement|impressions|views|followers|growth)/i, "a reach multiplier"],
+  [/\b(boost|double|triple|10x|skyrocket|explode)\w*\s+(your\s+)?(reach|engagement|impressions|followers)/i, "a reach or engagement promise"],
+  [/testimonial|trusted by|loved by|as seen (in|on)\b/i, "social proof we don't have"],
+  [/\b\d[\d,]*\+?\s+(happy\s+)?(users|customers|professionals|creators|marketers)\s+(use|trust|love|rely)/i, "a user count"],
+  [/★|\b\d(\.\d)?\s*out of\s*5\b|\b\d\.\d\s*\/\s*5\b|\b\d\/5\s+stars|\brated\s+\d/i, "a rating"],
+  [/(endorsed|approved|certified|recommended) by LinkedIn|LinkedIn[- ](partner|certified|approved|endorsed)/i, "LinkedIn backing us (we only use its official connection)"],
+  [/no browser extension|never a browser extension/i, "a false promise: the optional 'Save from any page' extension exists"],
+  [/fact[- ]checked/i, "a fact-checking promise (say \"checked against its source\" or \"checked against the story\")"],
+  [/\bverified\b/i, "a verification badge or status we don't have"],
+  [/undetectable/i, "a promise that AI use can't be spotted"],
+  [/sounds? exactly like you/i, "a promise no writing tool can keep"],
+];
+
+// Exact phrases that may use a banned word because they deny the claim (e.g. "Will this make me go
+// viral?"). Empty today: the home page no longer needs any.
+const ALLOWED_PHRASES: RegExp[] = [];
+const scrub = (text: string) => ALLOWED_PHRASES.reduce((rest, phrase) => rest.replace(phrase, ""), text);
+
+// Checked against the product: posting uses LinkedIn's OAuth connection, story drafts credit their
+// source, and drafts are checked against the story (server/services/punditBrain.ts,
+// editorialEvidence.ts). The guards above must never block these.
+const verifiedClaims = ["Official LinkedIn connection", "Source on every story draft", "Checked against the story"];
+
 describe("public page claims", () => {
   it.each(staleClaims)("never say %s (%s)", pattern => {
     const offenders = publicFiles.filter(file => pattern.test(read(file)));
     expect(offenders).toEqual([]);
+  });
+
+  it.each(unbackedClaims)("never claim %s (%s)", pattern => {
+    const offenders = publicFiles.filter(file => pattern.test(scrub(read(file))));
+    expect(offenders).toEqual([]);
+  });
+
+  it.each(verifiedClaims)("allow the verified claim \"%s\" on the home page", claim => {
+    for (const [pattern] of [...staleClaims, ...unbackedClaims]) expect(pattern.test(scrub(claim)), String(pattern)).toBe(false);
+    expect(read("client/src/components/landing/landing-content.ts")).toContain(claim);
   });
 
   it("tell people how the newsletter uses their email address", () => {

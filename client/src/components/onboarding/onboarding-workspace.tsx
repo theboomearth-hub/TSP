@@ -257,7 +257,7 @@ export function OnboardingWorkspace({ onComplete, isPending = false, userIndustr
       <Input value={value} aria-label={label} maxLength={100} placeholder={placeholder} className="flex-1" disabled={locked}
         onChange={event => setValue(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && selections.addCustom(kind, value)) setValue(""); }}
         data-testid={`input-custom-${testId}`} />
-      <Button variant="outline" disabled={!value.trim() || selections.lists[kind][0].length >= 20 || locked}
+      <Button variant="outline" className="rounded-full px-4" disabled={!value.trim() || selections.lists[kind][0].length >= 20 || locked}
         onClick={() => { if (selections.addCustom(kind, value)) setValue(""); }} data-testid={`button-add-${testId}`}>Add</Button>
     </div>
   );
@@ -290,7 +290,7 @@ export function OnboardingWorkspace({ onComplete, isPending = false, userIndustr
       <div role="tablist" aria-label="Onboarding" className="flex shrink-0 gap-1 border-b bg-muted p-1 lg:hidden">
         {(["pundit", "setup"] as const).map(value => (
           <button key={value} type="button" role="tab" data-app-tour={value === "setup" ? "setup-tab" : undefined} aria-selected={tab === value} onClick={() => setTab(value)}
-            className={cn("control-touch-target min-h-8 flex-1 rounded-md px-2.5 py-1 text-[0.8125rem]", tab === value ? "bg-card font-semibold text-primary shadow-sm" : "text-muted-foreground")}>
+            className={cn("control-touch-target min-h-8 flex-1 rounded-md px-2.5 py-1 text-[0.8125rem]", tab === value ? "border border-border/70 bg-card font-semibold text-primary" : "text-muted-foreground")}>
             {value === "pundit" ? "Pundit" : `Your setup · ${selections.count}`}
           </button>
         ))}
@@ -309,7 +309,7 @@ export function OnboardingWorkspace({ onComplete, isPending = false, userIndustr
                   onChange={event => setCustomSource(event.target.value)} onKeyDown={event => { if (event.key === "Enter") addSource(); }} />
                 <Input aria-label="Source website (optional)" value={customWebsite} maxLength={2048} placeholder="Website (optional)" className="flex-1" disabled={locked}
                   aria-invalid={websiteError} onChange={event => { setCustomWebsite(event.target.value); setWebsiteError(false); }} onKeyDown={event => { if (event.key === "Enter") addSource(); }} />
-                <Button variant="outline" onClick={addSource} disabled={!customSource.trim() || sources.length >= 20 || locked}>Add source</Button>
+                <Button variant="outline" className="rounded-full px-4" onClick={addSource} disabled={!customSource.trim() || sources.length >= 20 || locked}>Add source</Button>
               </div>
               {websiteError && <p role="alert" className="text-xs text-destructive">Enter a valid website, or leave it empty.</p>}
               {sources.length > 0 && (
@@ -335,11 +335,11 @@ export function OnboardingWorkspace({ onComplete, isPending = false, userIndustr
             <RefineScope value={about} onChange={setAbout} disabled={locked}
               options={STEPS.map(step => ({ value: step, label: TITLES[step], count: stepCount(step) }))} />
           )}
-          <div data-disabled={locked} className={cn(fieldControlClassName, "relative flex items-center pr-14 focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 data-[disabled=true]:cursor-not-allowed data-[disabled=true]:bg-muted data-[disabled=true]:text-muted-foreground")}>
+          <div data-disabled={locked} className={cn(fieldControlClassName, "relative flex items-center rounded-full pl-4 pr-14 focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 data-[disabled=true]:cursor-not-allowed data-[disabled=true]:bg-muted data-[disabled=true]:text-muted-foreground")}>
             <input aria-label="Message Pundit" value={draft} onChange={event => setDraft(event.target.value)} maxLength={300} disabled={locked}
               placeholder={placeholder} className="min-w-0 flex-1 border-0 bg-transparent p-0 text-base leading-6 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed md:text-sm" />
             {/* Keep the touch-sized action out of flow so it cannot enlarge the field frame. */}
-            <Button type="submit" size="icon" aria-label="Send" className="absolute right-1 top-1/2 -translate-y-1/2" disabled={locked || !draft.trim()}><Send className="h-4 w-4" /></Button>
+            <Button type="submit" size="icon" aria-label="Send" className="absolute right-1 top-1/2 -translate-y-1/2 rounded-full" disabled={locked || !draft.trim()}><Send className="h-4 w-4" /></Button>
           </div>
         </form>
       </div>

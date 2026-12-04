@@ -76,18 +76,52 @@ async function open(context: BrowserContext): Promise<Page> {
   return page;
 }
 const plans = (page: Page) => page.getByTestId("pricing-plans");
+const choosePeriod = (page: Page, label: "Monthly" | "Yearly") => plans(page).locator("label").filter({ hasText: label }).click();
 describe("global pricing", () => {
-  it("shows the same global USD plans to a visitor in India", async () => {
+  it("shows the same global USD plans to a visitor in India, with a Monthly/Yearly switch", async () => {
     const context = await newVisitor("Asia/Kolkata", "en-US");
     try {
       const page = await open(context);
       await plans(page).getByText("$200").waitFor();
-      const text = await plans(page).innerText();
-      expect(text).toMatch(/\$20\s*\/ month/);
+      let text = await plans(page).innerText();
       expect(text).toMatch(/\$200\s*\/ year/);
       expect(text).toContain("Save 17%");
       expect(text).not.toContain("₹");
+      await choosePeriod(page, "Monthly");
+      await plans(page).getByText(/\$20\s*\/ month/).waitFor();
+      text = await plans(page).innerText();
+      expect(text).toMatch(/\$20\s*\/ month/);
+      expect(text).not.toMatch(/\$200\s*\/ year/);
       await expect(page.getByText("Global checkout opens soon.").first().isVisible()).resolves.toBe(true);
+    } finally { await context.close(); }
+  });
+
+  it("shows two plans, Free and Pro, never three cards", async () => {
+    const context = await newVisitor("Europe/Berlin", "en-US");
+    try {
+      const page = await open(context);
+      await plans(page).getByText("$200").waitFor();
+      await expect(plans(page).locator("article").count()).resolves.toBe(2);
+      await expect(plans(page).getByRole("heading", { level: 2 }).allInnerTexts()).resolves.toEqual(["Free", "Pro"]);
+    } finally { await context.close(); }
+  });
+
+  it("makes the billing period a labelled, keyboard-operable radio group", async () => {
+    const context = await newVisitor("Europe/Berlin", "en-US");
+    try {
+      const page = await open(context);
+      await plans(page).getByText("$200").waitFor();
+      const group = page.getByRole("group", { name: "Billing period" });
+      await expect(group.getByRole("radio").count()).resolves.toBe(2);
+      const yearly = group.getByRole("radio", { name: /^Yearly/ });
+      await expect(yearly.isChecked()).resolves.toBe(true);
+      await expect(yearly.getAttribute("type")).resolves.toBe("radio");
+      await yearly.focus();
+      await page.keyboard.press("ArrowLeft");
+      await expect(group.getByRole("radio", { name: "Monthly" }).isChecked()).resolves.toBe(true);
+      await plans(page).getByText(/\$20\s*\/ month/).waitFor();
+      await page.keyboard.press("ArrowRight");
+      await plans(page).getByText(/\$200\s*\/ year/).waitFor();
     } finally { await context.close(); }
   });
 
@@ -97,14 +131,16 @@ describe("global pricing", () => {
       const page = await open(context);
       await plans(page).getByText("$200").waitFor();
       const text = await plans(page).innerText();
-      expect(text).toMatch(/\$20\s*\/ month/);
       expect(text).toMatch(/\$200\s*\/ year/);
       expect(text).not.toContain("₹");
       await expect(page.getByText("Global checkout opens soon.").first().isVisible()).resolves.toBe(true);
-      await expect(page.getByRole("link", { name: /^Choose Pro/ }).count()).resolves.toBe(0);
-      const starts = await plans(page).getByRole("link", { name: "Start free" }).evaluateAll(links => links.map(link => link.getAttribute("href")));
-      expect(starts.length).toBeGreaterThanOrEqual(3);
-      expect(new Set(starts)).toEqual(new Set(["/sign-up"]));
+      for (const period of ["Yearly", "Monthly"] as const) {
+        await choosePeriod(page, period);
+        await expect(page.getByRole("link", { name: /^Choose Pro/ }).count()).resolves.toBe(0);
+        const starts = await plans(page).getByRole("link", { name: "Start free" }).evaluateAll(links => links.map(link => link.getAttribute("href")));
+        expect(starts).toHaveLength(2);
+        expect(new Set(starts)).toEqual(new Set(["/sign-up"]));
+      }
     } finally { await context.close(); }
   });
 
@@ -114,9 +150,15 @@ describe("global pricing", () => {
     try {
       const page = await open(context);
       await plans(page).getByText("$200").waitFor();
-      const choices = await page.getByRole("link", { name: /^Choose Pro/ }).evaluateAll(links => links.map(link => link.getAttribute("href")));
-      expect(choices).toHaveLength(2);
-      expect(new Set(choices)).toEqual(new Set(["/sign-up"]));
+      const choices: Array<[string, string | null]> = [];
+      for (const period of ["Yearly", "Monthly"] as const) {
+        await choosePeriod(page, period);
+        const link = page.getByRole("link", { name: /^Choose Pro/ });
+        await expect(link.count()).resolves.toBe(1);
+        choices.push([await link.innerText(), await link.getAttribute("href")]);
+      }
+      expect(choices.map(([label]) => label.trim())).toEqual(["Choose Pro Yearly", "Choose Pro Monthly"]);
+      expect(new Set(choices.map(([, href]) => href))).toEqual(new Set(["/sign-up"]));
     } finally { await context.close(); }
   });
 
@@ -139,8 +181,18 @@ describe("global pricing", () => {
     } finally { await context.close(); }
   });
 
-  it("fits a phone without sideways scrolling", async () => {
-    const context = await newVisitor("Asia/Kolkata", "en-IN", 390);
+  it("answers at most four questions and keeps one quiet trust line", async () => {
+    const context = await newVisitor("Europe/Berlin", "en-US");
+    try {
+      const page = await open(context);
+      await plans(page).getByText("$200").waitFor();
+      await expect(page.locator("main details").count()).resolves.toBeLessThanOrEqual(4);
+      await expect(page.getByText("No card needed for Free · Nothing posts without your approval · Cancel any time").isVisible()).resolves.toBe(true);
+    } finally { await context.close(); }
+  });
+
+  it.each([390, 320])("fits a %ipx phone without sideways scrolling", async width => {
+    const context = await newVisitor("Asia/Kolkata", "en-IN", width);
     try {
       const page = await open(context);
       await plans(page).getByText("$200").waitFor();

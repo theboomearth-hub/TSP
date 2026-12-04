@@ -7,14 +7,15 @@ import { Textarea } from "@/components/ui/textarea";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
 import { SEO } from "@/components/seo";
-import { Reveal } from "@/components/motion/reveal";
 import { MoreFreeTools, ToolFaqSection, ToolSignupCta } from "@/components/free-tools";
-import { fadeUp } from "@/lib/motion";
 import { track } from "@/lib/analytics-consent";
 import {
   LINKEDIN_HOOK_TOOL_DAILY_LIMIT, LINKEDIN_HOOK_TOOL_FAQS, LINKEDIN_HOOK_TOOL_PATH, LINKEDIN_HOOK_TOOL_SEO,
   MAX_HOOK_TOPIC, MIN_HOOK_TOPIC, linkedInHookToolJsonLd, type LinkedInHook,
 } from "@shared/linkedin-hook-tool";
+import { Reveal } from "@/components/motion/reveal";
+import { ENTER, PRESS } from "@/components/motion/tokens";
+import { textLink } from "@/components/marketing/calm-page";
 
 type State = { status: "idle" } | { status: "working" } | { status: "done"; hooks: LinkedInHook[] } | { status: "failed"; message: string; limited: boolean };
 
@@ -68,27 +69,27 @@ export default function LinkedInHookGeneratorPage() {
       <main className="flex-1">
         <section className="bg-muted/30 py-10 lg:py-14">
           <div className="mx-auto max-w-3xl px-4 sm:px-6">
-            <Reveal variants={fadeUp} className="text-center">
-              <p className="mb-3 text-sm font-semibold uppercase tracking-wider text-info">Free tool · No sign-up</p>
-              <h1 className="heading-section mb-4 text-4xl sm:text-5xl" data-testid="text-hook-tool-headline">Free LinkedIn hook generator</h1>
+            <div className="text-center">
+              <p className="mb-6 inline-flex rounded-full bg-info-subtle px-3 py-1 text-[0.8125rem] font-medium text-info">Free tool · No sign-up</p>
+              <h1 className="mb-5 font-heading text-[clamp(2.75rem,6vw,4.5rem)] font-semibold leading-[1.02] tracking-[-0.03em] text-foreground text-balance break-words" data-testid="text-hook-tool-headline">Free LinkedIn hook generator</h1>
               <p className="mx-auto max-w-2xl text-lg text-muted-foreground">
                 Describe your post or paste your draft and get five opening lines in different styles, so readers click "see more".
                 Up to {LINKEDIN_HOOK_TOOL_DAILY_LIMIT} free runs a day.
               </p>
-            </Reveal>
+            </div>
 
-            <form onSubmit={generate} className="mt-8 space-y-6 rounded-2xl border bg-card p-6 shadow-sm sm:p-8" data-testid="form-hook-tool">
+            <form onSubmit={generate} className="mt-8 space-y-6 rounded-card border border-border/70 bg-card p-6 sm:p-8" data-testid="form-hook-tool">
               <div className="space-y-2">
                 <Label htmlFor="hook-tool-topic">What is your post about?</Label>
                 <Textarea id="hook-tool-topic" rows={6} value={topic} onChange={event => setTopic(event.target.value)} maxLength={MAX_HOOK_TOPIC}
                   placeholder="For example: Most mid-size manufacturers still plan inventory in spreadsheets. Here's what that costs them and the one change that helps most."
                   data-testid="input-hook-tool-topic" />
-                <p className="text-xs text-muted-foreground">
+                <p className="text-[0.8125rem] text-muted-foreground">
                   {tooShort ? `Write at least ${MIN_HOOK_TOPIC} characters (${topic.trim().length} so far).` : `${topic.trim().length.toLocaleString()} / ${MAX_HOOK_TOPIC.toLocaleString()} characters`}
                 </p>
               </div>
 
-              <Button type="submit" size="lg" className="w-full" disabled={!canSubmit} data-testid="button-generate-hooks">
+              <Button type="submit" className={`min-h-12 w-full rounded-full px-6 text-[0.9375rem] font-semibold ${PRESS}`} disabled={!canSubmit} data-testid="button-generate-hooks">
                 {state.status === "working" ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />Writing your hooks…</> : <><Sparkles className="mr-2 h-4 w-4" aria-hidden="true" />Write 5 hooks</>}
               </Button>
 
@@ -96,29 +97,29 @@ export default function LinkedInHookGeneratorPage() {
                 <div role="alert" className="space-y-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm">
                   <p className="font-medium text-destructive">{state.message}</p>
                   {state.limited && (
-                    <Button asChild size="sm"><Link href="/sign-up" onClick={() => track("tool_signup_click", { tool: TOOL, placement: "limit" })}>Create a free account</Link></Button>
+                    <Button asChild className={`min-h-11 rounded-full px-5 ${PRESS}`}><Link href="/sign-up" onClick={() => track("tool_signup_click", { tool: TOOL, placement: "limit" })}>Create a free account</Link></Button>
                   )}
                 </div>
               )}
             </form>
 
             {state.status === "done" && (
-              <div className="mt-8 space-y-4 rounded-2xl border bg-card p-6 shadow-sm sm:p-8" data-testid="section-hook-result">
+              <div className={`${ENTER} mt-8 space-y-4 rounded-card border border-border/70 bg-card p-6 sm:p-8`} data-testid="section-hook-result">
                 <h2 className="font-heading text-xl font-semibold text-foreground">Your hooks</h2>
-                <ul className="space-y-3">
+                <ul>
                   {state.hooks.map((hook, index) => (
-                    <li key={hook.style} className="flex items-start justify-between gap-4 rounded-xl border p-4">
+                    <li key={hook.style} className="flex items-start justify-between gap-4 border-b border-border/70 py-4 last:border-b-0">
                       <div>
-                        <p className="text-xs font-semibold uppercase tracking-wider text-info">{hook.style}</p>
+                        <p className="text-[0.8125rem] font-semibold text-info">{hook.style}</p>
                         <p className="mt-1 text-base text-foreground" data-testid={`text-hook-${index}`}>{hook.text}</p>
                       </div>
-                      <Button type="button" variant="outline" size="sm" onClick={() => copy(hook.text, index)} aria-label={`Copy the ${hook.style.toLowerCase()} hook`}>
+                      <Button type="button" variant="outline" className={`min-h-11 min-w-11 shrink-0 rounded-full ${PRESS}`} onClick={() => copy(hook.text, index)} aria-label={`Copy the ${hook.style.toLowerCase()} hook`}>
                         {copied === index ? <Check className="h-4 w-4" aria-hidden="true" /> : <ClipboardCopy className="h-4 w-4" aria-hidden="true" />}
                       </Button>
                     </li>
                   ))}
                 </ul>
-                <p className="text-xs text-muted-foreground">Check each hook says what your post actually says before you use it.</p>
+                <p className="text-[0.8125rem] text-muted-foreground">Check each hook says what your post actually says before you use it.</p>
                 <ToolSignupCta tool={TOOL} />
               </div>
             )}
@@ -127,12 +128,12 @@ export default function LinkedInHookGeneratorPage() {
 
         <section className="py-16 lg:py-20">
           <div className="mx-auto max-w-3xl px-4 sm:px-6">
-            <h2 className="heading-section mb-6">What makes a LinkedIn hook work</h2>
-            <div className="space-y-4 text-muted-foreground">
+            <Reveal><h2 className="mb-6 font-heading text-[clamp(2rem,3.5vw,3rem)] font-semibold leading-[1.1] tracking-[-0.02em] text-foreground text-balance">What makes a LinkedIn hook work</h2></Reveal>
+            <Reveal className="space-y-4 text-muted-foreground">
               <p>LinkedIn shows roughly the first two or three lines of a post before "…see more". That opening decides whether anyone reads the rest, so it has to make one specific promise: a question the reader wants answered, a claim they want to test, or the start of a story they want to finish.</p>
               <p>Good hooks are short, concrete and honest. "3 signs your forecast is lying to you" beats "Some thoughts on forecasting". Avoid clickbait the post doesn't pay off: readers notice, and they stop clicking your posts.</p>
-              <p>Try two or three of the styles below on the same post and pick the one that sounds most like you. To turn a news story into a full post, use the <Link href="/tools/linkedin-post-generator" className="font-medium text-primary underline-offset-4 hover:underline">free LinkedIn post generator</Link>.</p>
-            </div>
+              <p>Try two or three of the styles below on the same post and pick the one that sounds most like you. To turn a news story into a full post, use the <Link href="/tools/linkedin-post-generator" className={textLink}>free LinkedIn post generator</Link>.</p>
+            </Reveal>
           </div>
         </section>
 

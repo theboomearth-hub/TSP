@@ -3,6 +3,7 @@ import * as Popover from "@radix-ui/react-popover";
 import { useLocation, useSearch } from "wouter";
 import { ArrowRight, Minimize2, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { peekPendingFocus } from "@/lib/pending-focus";
 
 export interface AppTourStep {
   readonly title: string;
@@ -31,9 +32,11 @@ export const APP_TOUR_STEPS = [
   },
   {
     title: "Review your curated setup",
-    description: "Pundit saves the sources, topics, people and companies it found and shows what it set up; you can change them later in Settings. If you're picking them yourself, choose at least one topic, company or person, then press Start my workspace. This step only completes after the server confirms your setup was saved.",
+    description: "Pundit saves the sources, topics, people and companies it found, then opens your workspace, where your first stories arrive. You can change your setup later in Settings. If you're picking them yourself, choose at least one topic, company or person, then press Start my workspace. This step only completes after the server confirms your setup was saved.",
     path: "/onboarding",
-    targets: ['[data-app-tour="setup-result"]', '[data-testid="button-complete-onboarding"]', '[data-app-tour="setup-tab"]'],
+    // Quick setup shows its progress (setup-build) and then goes straight to the workspace; the step-by-step
+    // flow ends on Start my workspace (a Your setup tab on small screens).
+    targets: ['[data-testid="button-complete-onboarding"]', '[data-app-tour="setup-tab"]', '[data-app-tour="setup-build"]'],
   },
   {
     title: "Connect an account (optional)",
@@ -214,10 +217,11 @@ export const INBOX_TOUR_STEPS: readonly AppTourStep[] = [
   },
   {
     title: "Find it in your folders",
-    description: "Drafts keeps posts you have not sent, Scheduled holds planned posts until they are sent, and Posted lists what you sent with its delivery status. A schedule is a future plan, and a demo or unverified delivery is never called published.",
+    description: "Drafts keeps posts you have not sent. Under More in the folder list, Scheduled holds planned posts until they are sent, and Posted lists what you sent with its delivery status. A schedule is a future plan, and a demo or unverified delivery is never called published.",
     path: "/dashboard?folder=drafts",
+    // Scheduled and Posted sit under More, which opens by itself on those folders; on Drafts the spotlight falls on Drafts.
     targets: ['[data-testid="nav-folder-posted"]', '[data-testid="nav-folder-scheduled"]', '[data-testid="nav-folder-drafts"]',
-      '[aria-label="Open folders"]'],
+      '[data-testid="nav-more"]', '[aria-label="Open folders"]'],
   },
 ];
 
@@ -443,6 +447,8 @@ function VariantTourProvider({ children, scope, enabled, phase = "workspace", va
   const progressRef = useRef<TourProgress>({ step: firstStep, dismissed: false, completed: false });
   const initializedScope = useRef<string | null>(null);
   const openRef = useRef(false);
+  /** Setup reported that it already started (from the home page's sentence) before the guide initialised. */
+  const setupBegun = useRef(false);
 
   useEffect(() => {
     if (!enabled || !scope || initializedScope.current === scope) return;
@@ -460,7 +466,14 @@ function VariantTourProvider({ children, scope, enabled, phase = "workspace", va
     // Setup is done before the workspace mounts. With no tour progress in this browser at all (another device,
     // or cleared storage), nobody is following the guide here: it waits for App tour instead of taking over the page.
     const newHere = phase === "workspace" && !saved && !hasProgressHere(scope);
-    const shouldStart = !awaitingSetup && !newHere && (!saved || (!saved.dismissed && !saved.completed));
+    // A sentence typed on the home page starts setup by itself: the guide must not cover that screen.
+    // Setup takes the sentence a tick after it mounts, so it is still there now. App tour reopens the guide.
+    const autoSetup = phase === "setup" && (peekPendingFocus() !== null || setupBegun.current);
+    if (autoSetup && !saved) {
+      progressRef.current = { ...progressRef.current, dismissed: true };
+      writeProgress(config, scope, progressRef.current);
+    }
+    const shouldStart = !awaitingSetup && !newHere && !autoSetup && (!saved || (!saved.dismissed && !saved.completed));
     setIsOpen(shouldStart);
     openRef.current = shouldStart;
     if (shouldStart && phase === "workspace") setLocation(config.path(nextIndex, saved?.draftId, saved?.outcome));
@@ -472,6 +485,7 @@ function VariantTourProvider({ children, scope, enabled, phase = "workspace", va
   }, [scope, config]);
 
   const report = useCallback((event: TourEvent, savedDraftId?: string, result?: TourOutcome) => {
+    if (phase === "setup" && initializedScope.current === null && (event === "focus-submitted" || event === "setup-started")) setupBegun.current = true;
     const current = progressRef.current;
     // Setup saved while the guide isn't open on its last setup step: it isn't being followed,
     // so it must not pop up over the new workspace. App tour reopens it at the next step.
@@ -611,7 +625,8 @@ function VariantTourProvider({ children, scope, enabled, phase = "workspace", va
         sideOffset={16}
         collisionPadding={16}
         sticky="always"
-        className="z-[70] w-[min(23rem,calc(100vw-2rem))] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto rounded-xl border bg-card p-4 text-card-foreground shadow-xl outline-none"
+        // Each step's card fades in (180ms, scale from 0.98); reduced motion shows it at once.
+        className="z-[70] w-[min(23rem,calc(100vw-2rem))] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto rounded-xl border bg-card p-4 text-card-foreground shadow-xl outline-none motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-[0.98] [animation-duration:var(--motion-normal)] ease-out"
         onOpenAutoFocus={event => event.preventDefault()}
         onEscapeKeyDown={() => dismiss()}
         onInteractOutside={event => event.preventDefault()}
@@ -641,7 +656,7 @@ function VariantTourProvider({ children, scope, enabled, phase = "workspace", va
         <Button variant="ghost" size="icon" aria-label="Close tour" className="absolute right-2 top-2" onClick={() => dismiss()}>
           <X aria-hidden="true" className="h-4 w-4" />
         </Button>
-        {!target && <p role="status" className="mt-3 text-sm text-muted-foreground">Waiting for this control to appear. Follow the app's loading or error messages, or pause this guide and resume later.</p>}
+        {!target && !ready && <p role="status" className="mt-3 text-sm text-muted-foreground">Waiting for this control to appear. Follow the app's loading or error messages, or pause this guide and resume later.</p>}
         {ready && stepIndex < lastStep && <p role="status" className="mt-3 text-sm font-medium text-primary">Done. Select Next to continue.</p>}
         {phase === "setup" && stepIndex === FIRST_WORKSPACE_STEP - 1 && !ready && <p className="mt-3 text-sm text-muted-foreground">Finish setup to open your workspace. If you select Next now, the tour continues there after setup is saved.</p>}
         <div className="my-4 space-y-2" aria-label="Tour progress">

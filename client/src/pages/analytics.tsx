@@ -333,7 +333,7 @@ function PlatformRow({
   testId: string;
 }) {
   return (
-    <Card className="border-border/70 shadow-sm hover-elevate" data-testid={`card-connection-${testId}`}>
+    <Card className="border-border/70 hover-elevate" data-testid={`card-connection-${testId}`}>
       <CardContent className="flex flex-wrap items-center gap-4 p-4">
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-info-subtle">
           <Icon className="h-5 w-5 text-info" />
@@ -383,7 +383,7 @@ function ManualPlatformRow({ platform, onGuide }: { platform: ReturnType<typeof 
   const Icon = platform.icon;
 
   return (
-    <Card className="border-border/70 shadow-sm hover-elevate" data-testid={`card-connection-${platform.value}`}>
+    <Card className="border-border/70 hover-elevate" data-testid={`card-connection-${platform.value}`}>
       <CardContent className="flex flex-wrap items-center gap-4 p-4">
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-info-subtle">
           <Icon className="h-5 w-5 text-info" />

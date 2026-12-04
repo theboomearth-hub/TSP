@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
 import { build } from "esbuild";
 import path from "node:path";
+import { readFileSync } from "node:fs";
 import postcss from "postcss";
 import tailwindcss from "tailwindcss";
 import { axeViolations } from "../../../test/axe";
@@ -34,6 +35,8 @@ let browser: Browser;
 let page: Page;
 let bundle: string;
 let css: string;
+/** The app's real stylesheet (tokens, tailwindcss-animate, reduced-motion rules), for the motion tests only. */
+let appCss: string;
 
 beforeAll(async () => {
   const result = await build({
@@ -48,7 +51,7 @@ beforeAll(async () => {
       import { CreatePostProvider } from "@/components/dashboard/create-post-provider";
       import { InboxShell } from "@/components/inbox/inbox-shell";
       import InboxPage from "@/pages/inbox";
-      window.__calls = []; window.__toasts = [];
+      window.__calls = []; window.__toasts = []; window.__queryClient = queryClient;
       const json = body => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
       window.fetch = async (url, options = {}) => {
         const method = options.method || "GET";
@@ -190,6 +193,9 @@ beforeAll(async () => {
     } }],
   });
   bundle = result.outputFiles[0].text;
+  const appSource = readFileSync(path.join(root, "client/src/index.css"), "utf8")
+    .replace('@import "./design/tokens.generated.css";', readFileSync(path.join(root, "client/src/design/tokens.generated.css"), "utf8"));
+  appCss = (await postcss([tailwindcss({ config: path.join(root, "tailwind.config.ts") })]).process(appSource, { from: path.join(root, "client/src/index.css") })).css;
   css = (await postcss([tailwindcss({ content: [path.join(root, "client/src/**/*.tsx")] })])
     .process("@tailwind base; @tailwind utilities;", { from: undefined })).css;
   browser = await chromium.launch({ headless: true });
@@ -197,18 +203,23 @@ beforeAll(async () => {
 afterEach(async () => { await page?.close(); });
 afterAll(async () => { await browser?.close(); });
 
-async function mount(url = "/dashboard", state: Record<string, unknown> = {}, viewport = { width: 1440, height: 900 }) {
-  page = await browser.newPage({ viewport });
+async function mount(url = "/dashboard", state: Record<string, unknown> = {}, viewport = { width: 1440, height: 900 },
+  options: { styles?: string; reducedMotion?: "reduce" | "no-preference" } = {}) {
+  page = await browser.newPage({ viewport, reducedMotion: options.reducedMotion });
   page.setDefaultTimeout(4000);
   await page.route("**/*", route => route.abort());
   await page.route("https://inbox.test/**", route => route.fulfill({ contentType: "text/html", body: '<div id="root" style="height:100vh"></div>' }));
   await page.goto(`https://inbox.test${url}`);
   await page.evaluate(state => Object.assign(window, { __records: state.records, __trend: state.trend, __previous: state.previous }, state.extra),
     { records, trend, previous: hoursAgo(3), extra: {}, ...state });
-  await page.addStyleTag({ content: css });
+  await page.addStyleTag({ content: options.styles ?? css });
   await page.addScriptTag({ content: bundle });
 }
 const rows = () => page.locator('[data-testid^="row-inbox-"]');
+// Snoozed, Scheduled, Posted and Not relevant sit under More; Topics and Quick settings are one click away too.
+const openMore = async () => { if (await page.getByTestId("nav-more").getAttribute("aria-expanded") !== "true") await page.getByTestId("nav-more").click(); };
+const openTopics = async () => { if (await page.getByTestId("nav-topics").getAttribute("aria-expanded") !== "true") await page.getByTestId("nav-topics").click(); };
+const openQuickSettings = async () => { await page.getByTestId("button-navbar-account").click(); await page.getByTestId("button-quick-settings").click(); };
 const order = () => rows().evaluateAll(nodes => nodes.map(node => node.getAttribute("data-testid")!.replace("row-inbox-", "")));
 type Call = { url: string; method: string; body: { status?: string } | undefined };
 const calls = (method: string, pattern: RegExp): Promise<Call[]> => page.evaluate(([method, source]) => (window as any).__calls
@@ -221,10 +232,13 @@ describe("Gmail-style LinkedIn Inbox", () => {
     expect(await order()).toEqual(["a1", "b1", "c1", "d1", "e1"]);
     await browserExpect(page.getByTestId("nav-folder-for-you")).toContainText("2");
     await browserExpect(page.getByTestId("nav-folder-shortlist")).toContainText("1");
-    await browserExpect(page.getByTestId("button-linkedin-status")).toHaveText("Posting to LinkedIn");
+    // A working connection needs no badge in the top bar.
+    await browserExpect(page.getByTestId("button-linkedin-status")).toHaveCount(0);
     await browserExpect(page.getByTestId("text-headline-a1")).toBeVisible();
     await browserExpect(page.locator('[data-testid="row-inbox-a1"]')).toHaveAttribute("aria-current", "true");
     expect(await calls("POST", /\/read$/)).toEqual([]);
+    await browserExpect(page.getByTestId("nav-folder-snoozed")).toBeHidden();
+    await openTopics();
     await browserExpect(page.getByRole("link", { name: "Retail media" })).toBeVisible();
   });
 
@@ -269,6 +283,7 @@ describe("Gmail-style LinkedIn Inbox", () => {
 
   it("filters by label and search, and restores from Not relevant with a clear capacity error", async () => {
     await mount("/dashboard?tab=stories");
+    await openTopics();
     await page.getByRole("link", { name: "Retail media" }).click();
     expect(await order()).toEqual(["a1"]);
     await page.getByRole("button", { name: "Clear label filter" }).click();
@@ -277,6 +292,7 @@ describe("Gmail-style LinkedIn Inbox", () => {
     await page.getByTestId("input-inbox-search").fill("");
 
     await page.evaluate(() => { (window as any).__capacityFull = true; });
+    await openMore();
     await page.getByTestId("nav-folder-not-relevant").click();
     await expect.poll(order).toEqual(["x1"]);
     await page.getByTestId("row-inbox-x1").click();
@@ -488,7 +504,8 @@ describe("Writing from a topic", () => {
       topicBrief: { id: "5d2c4b7e-1f0a-4c6b-9a8e-2b3c4d5e6f70", storyIds: ["s2", "s3"] } });
     const writtenFrom = compose().getByTestId("compose-written-from");
     await browserExpect(writtenFrom).toContainText("Written from headlines");
-    await browserExpect(writtenFrom).toContainText("Sources: Exchange4Media, Media4Growth");
+    // Each source is named like the site's product pictures: "Source: <outlet>".
+    await browserExpect(writtenFrom.getByTestId("compose-source-chip")).toHaveText(["Source: Exchange4Media", "Source: Media4Growth"]);
   });
 
   it("writes a labelled opinion post when nothing related is found, after asking for the person's view", async () => {
@@ -524,6 +541,7 @@ describe("Writing from a topic", () => {
     await compose().getByRole("textbox", { name: "Topic" }).fill("retail media agencies");
     await browserExpect(compose().getByRole("region", { name: "Related stories" }).getByRole("checkbox")).toHaveCount(2, { timeout: 5000 });
     await compose().getByRole("button", { name: "Save and close" }).click();
+    await openTopics();
     await page.getByRole("button", { name: "Write about Retail media" }).click();
     await browserExpect(compose().getByRole("textbox", { name: "Topic" })).toHaveValue("Retail media");
     await browserExpect(compose().getByRole("region", { name: "Related stories" }).getByRole("checkbox")).toHaveCount(2);
@@ -608,6 +626,7 @@ describe("Snooze, mark unread and Notes", () => {
     await page.getByTestId("snooze-tomorrow").click();
     await browserExpect(page.getByTestId("row-inbox-c1")).toHaveCount(0);
 
+    await openMore();
     await page.getByTestId("nav-folder-snoozed").click();
     await expect.poll(order).toEqual(["c1"]);
     await browserExpect(page.getByTestId("row-inbox-c1")).toContainText("Tomorrow, 8:00 AM");
@@ -682,6 +701,7 @@ describe("Drafts, Scheduled, Posted and Outbox folders", () => {
   it("files posts like Gmail, continues a LinkedIn draft in the composer with revision checks, and cancels a schedule", async () => {
     await mount("/dashboard", { extra });
     await browserExpect(page.getByTestId("nav-folder-drafts")).toContainText("2");
+    await openMore();
     await browserExpect(page.getByTestId("nav-folder-scheduled")).toContainText("1");
     await browserExpect(page.getByTestId("nav-folder-outbox")).toContainText("1");
 
@@ -715,7 +735,10 @@ describe("Drafts, Scheduled, Posted and Outbox folders", () => {
     await browserExpect(page.getByRole("alert").filter({ hasText: "LinkedIn token expired." })).toBeVisible();
     await browserExpect(page.getByRole("link", { name: /Open in Content/ })).toHaveAttribute("href", "/dashboard/content?draft=fail");
     await browserExpect(page.getByLabel("Reading pane").getByRole("button", { name: /^Post|Continue in composer/ })).toHaveCount(0);
+    // Outbox stays in the main folders while something needs a look.
+    await browserExpect(page.getByTestId("nav-folder-outbox")).toHaveAttribute("aria-current", "page");
 
+    await openMore();
     await page.getByTestId("nav-folder-posted").click();
     await browserExpect(postRows()).toHaveCount(1);
     await browserExpect(page.getByTestId("row-post-pub")).toContainText("Published");
@@ -908,7 +931,7 @@ describe("Triage feedback, Tune your feed and Quick settings", () => {
 
   it("applies density, reading pane and the post undo window from Quick settings immediately", async () => {
     await mount("/dashboard?tab=stories");
-    await page.getByTestId("button-quick-settings").click();
+    await openQuickSettings();
     const settings = page.getByTestId("quick-settings");
     await settings.getByRole("group", { name: "Density" }).getByRole("button", { name: "Compact" }).click();
     await browserExpect(page.locator('ul[data-density="compact"]')).toBeVisible();
@@ -938,7 +961,7 @@ describe("Triage feedback, Tune your feed and Quick settings", () => {
 
   it("saves tone, review and digest settings at once, and manages what the feed has learned", async () => {
     await mount("/dashboard", { extra: { __prefs: { mutedSources: ["Wire Daily"], keywordAdjustments: { Crypto: -0.2 }, revision: 3, updatedAt: null } } });
-    await page.getByTestId("button-quick-settings").click();
+    await openQuickSettings();
     const settings = page.getByTestId("quick-settings");
     await settings.getByLabel("Default tone").selectOption({ label: "Provocateur" });
     await expect.poll(async () => (await calls("PATCH", /^\/api\/profile$/)).map(call => call.body)).toEqual([{ defaultTone: "contrarian" }]);
@@ -993,6 +1016,233 @@ describe("Watchlist alerts", () => {
   });
 });
 
+describe("Calm workspace shell", () => {
+  it("keeps the first screen short: five main folders, More and Topics folded, four side panels and no settings gear", async () => {
+    await mount("/dashboard", { extra: { __linkedin: { provider: "linkedin", connected: false } } });
+    await browserExpect(rows()).toHaveCount(5);
+    const folders = page.getByRole("navigation", { name: "Folders" });
+    await browserExpect(folders.getByRole("link")).toHaveText([/^For you\s*2$/, "Ideas", /^Shortlist\s*1$/, "Drafts", "Calendar"]);
+    await browserExpect(page.getByTestId("nav-more")).toHaveAttribute("aria-expanded", "false");
+    await browserExpect(page.getByTestId("nav-topics")).toHaveAttribute("aria-expanded", "false");
+    await browserExpect(page.getByRole("region", { name: "Your focus" })).toHaveCount(0);
+    const rail = page.getByRole("complementary", { name: "Side panels" }).getByRole("button");
+    await browserExpect(rail).toHaveCount(4);
+    for (const [testId, name] of [["plan", "Plan"], ["watchlist", "Watchlist alerts"], ["notes", "Notes"], ["sources", "Sources you follow"]]) {
+      await browserExpect(page.getByTestId(`button-connector-${testId}`)).toHaveAccessibleName(name);
+      await browserExpect(page.getByTestId(`button-connector-${testId}`)).toHaveAttribute("title", name);
+    }
+    await browserExpect(page.getByRole("button", { name: /More connectors|Quick settings/ })).toHaveCount(0);
+    // Not connected: one quiet button, which opens the connection panel.
+    await browserExpect(page.getByTestId("button-linkedin-status")).toHaveText("Connect LinkedIn");
+    await page.getByTestId("button-linkedin-status").click();
+    await browserExpect(page.getByTestId("panel-connector-linkedin")).toContainText("Posting is not connected.");
+    // The search field holds no scope switch until you type.
+    await browserExpect(page.getByRole("search").getByRole("group", { name: "Search in" })).toHaveCount(0);
+    expect(await page.evaluate(() => (window as any).__calls.filter((call: { method: string }) => call.method !== "GET").map((call: { method: string; url: string }) => `${call.method} ${call.url}`)))
+      .toEqual(["POST /api/inbox/visit"]);
+  });
+
+  it("remembers More, opens it on its own folders, and moves Quick settings and the LinkedIn connection into the account menu", async () => {
+    await mount("/dashboard");
+    await page.getByTestId("nav-more").click();
+    await browserExpect(page.getByTestId("nav-folder-snoozed")).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem("tsp:inbox-nav:more-open"))).toBe("1");
+    await page.getByTestId("nav-more").click();
+    await browserExpect(page.getByTestId("nav-folder-snoozed")).toBeHidden();
+    await page.close();
+    await mount("/dashboard?folder=snoozed");
+    await browserExpect(page.getByTestId("nav-more")).toHaveAttribute("aria-expanded", "true");
+    await browserExpect(page.getByTestId("nav-folder-snoozed")).toHaveAttribute("aria-current", "page");
+
+    await page.getByTestId("button-navbar-account").click();
+    await page.getByRole("menuitem", { name: "Quick settings" }).click();
+    const panel = page.getByTestId("panel-connector-settings");
+    await browserExpect(panel).toBeFocused();
+    await browserExpect(panel.getByTestId("text-quick-focus")).toHaveText("I advise D2C brands on retail media.");
+    await browserExpect(panel.getByRole("link", { name: "Edit focus" })).toHaveAttribute("href", "/dashboard/settings?tab=content");
+    await panel.getByRole("button", { name: "Close Quick settings" }).click();
+    await browserExpect(page.getByTestId("button-navbar-account")).toBeFocused();
+
+    await page.getByTestId("button-navbar-account").click();
+    await page.getByRole("menuitem", { name: "LinkedIn connection" }).click();
+    await browserExpect(page.getByTestId("panel-connector-linkedin")).toContainText("Posting is enabled.");
+    // Panels stay while you change folders and close when you go to another page.
+    await page.getByTestId("nav-folder-drafts").click();
+    await browserExpect(page.getByTestId("panel-connector-linkedin")).toBeVisible();
+    await page.getByTestId("nav-folder-calendar").click();
+    await browserExpect(page.getByTestId("panel-connector-linkedin")).toHaveCount(0);
+  }, 20_000);
+
+  it("puts newsletters and saving pages in Sources, with a way to Integrations", async () => {
+    await mount("/dashboard");
+    await page.getByTestId("button-connector-sources").click();
+    const panel = page.getByTestId("panel-connector-sources");
+    await browserExpect(panel.getByRole("heading", { name: "More ways to add stories" })).toBeVisible();
+    await browserExpect(panel.getByRole("link", { name: "Open integrations" })).toHaveAttribute("href", "/dashboard/settings?tab=integrations");
+    await page.getByTestId("button-connector-sources").click();
+    await browserExpect(panel).toHaveCount(0);
+    await browserExpect(page.getByTestId("button-connector-sources")).toBeFocused();
+  });
+
+  it("turns stand-in rows into real stories as the first refresh reports them, then points at the first one once", async () => {
+    await mount("/dashboard", { records: [] });
+    await browserExpect(page.getByRole("heading", { name: "You’re all caught up" })).toBeVisible();
+    const before = await page.evaluate(() => (window as any).__calls.length);
+    const job = (status: string, created = 0) => page.evaluate(([status, created]) => (window as any).__queryClient.setQueryData(["inbox-refresh-job"],
+      { status, progress: { articlesProcessed: created, articlesMatched: created, articlesCreated: created } }), [status, created] as const);
+    // Setup queued the first refresh before the workspace opened (shared refresh state, no job id to poll yet).
+    await job("queued");
+    await browserExpect(page.getByTestId("inbox-finding-first")).toHaveText("Reading today’s news in your field…");
+    await browserExpect(page.getByTestId("first-run-skeletons").locator("li")).toHaveCount(3);
+    await browserExpect(page.getByRole("heading", { name: "You’re all caught up" })).toHaveCount(0);
+    await browserExpect(page.getByText("Refresh queued", { exact: false })).toHaveCount(0);
+    expect(await axeViolations(page)).toEqual([]);
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(n => (window as any).__calls.slice(n), before)).toEqual([]);
+
+    // The refresh reports two new stories: they load now and replace two stand-ins (one GET, nothing else).
+    await page.evaluate(records => { (window as any).__records = records; }, records.filter(item => ["a1", "b1"].includes(item.id)));
+    await job("active", 2);
+    await browserExpect(rows()).toHaveCount(2);
+    await browserExpect(page.getByTestId("first-run-skeletons").locator("li")).toHaveCount(1);
+    await browserExpect(page.getByTestId("inbox-finding-first")).toContainText("2 stories so far");
+    const since = (await page.evaluate(n => (window as any).__calls.slice(n), before)) as Call[];
+    expect(since.filter(call => call.method !== "GET")).toEqual([]);
+    expect(since.filter(call => call.url.startsWith("/api/inbox?")).map(call => call.url)).toEqual(["/api/inbox?status=active"]);
+    // The top story gets a one-time "Start here" on its row and on Draft my take.
+    await browserExpect(page.locator("[data-start-here]")).toHaveCount(1);
+    await browserExpect(page.getByTestId("hint-start-here")).toContainText("Start here.");
+    const draft = page.getByTestId("button-generate-a1");
+    await browserExpect(draft).toHaveAccessibleName("Draft my take");
+    await browserExpect(draft).toHaveAccessibleDescription(/Start here\. Pundit drafts your take/);
+    expect(await page.evaluate(() => localStorage.getItem("tsp:inbox-start-here-shown"))).toBe("1");
+
+    await job("completed", 2);
+    await browserExpect(page.getByTestId("inbox-finding-first")).toHaveCount(0);
+    await browserExpect(page.getByTestId("first-run-skeletons")).toHaveCount(0);
+    await page.getByRole("button", { name: "Dismiss the Start here tip" }).click();
+    await browserExpect(page.getByTestId("hint-start-here")).toHaveCount(0);
+    await browserExpect(page.locator("[data-start-here]")).toHaveCount(0);
+    // Never again in this browser.
+    await openMore();
+    await page.getByTestId("nav-folder-snoozed").click();
+    await page.getByTestId("nav-folder-for-you").click();
+    await browserExpect(rows()).toHaveCount(2);
+    await browserExpect(page.getByTestId("hint-start-here")).toHaveCount(0);
+  }, 20_000);
+
+  it("offers Start here on a first visit, and drafting that story is the one click that clears it", async () => {
+    await mount("/dashboard", { previous: null });
+    await browserExpect(page.getByTestId("hint-start-here")).toBeVisible();
+    await browserExpect(page.getByTestId("row-inbox-a1")).toContainText("Start here");
+    await page.getByTestId("button-generate-a1").click();
+    await browserExpect(page.getByTestId("compose-inline")).toBeVisible();
+    await browserExpect(page.getByTestId("hint-start-here")).toHaveCount(0);
+  });
+
+  it("shows calm empty states with one action in Shortlist, Drafts and Outbox", async () => {
+    await mount("/dashboard?folder=shortlist", { records: records.filter(item => item.status === "active") });
+    const shortlist = page.getByTestId("empty-shortlist");
+    await browserExpect(shortlist.getByRole("heading", { name: "Your Shortlist is empty" })).toBeVisible();
+    await shortlist.getByRole("link", { name: "Back to For you" }).click();
+    await browserExpect(rows().first()).toBeVisible();
+    await page.getByTestId("nav-folder-drafts").click();
+    await page.getByTestId("empty-drafts").getByRole("button", { name: "Write a post" }).click();
+    await browserExpect(page.getByTestId("compose-float")).toBeVisible();
+    await page.close();
+    await mount("/dashboard?folder=outbox");
+    await browserExpect(page.getByTestId("empty-outbox").getByRole("heading", { name: "Nothing needs attention" })).toBeVisible();
+    await browserExpect(page.getByTestId("empty-outbox").getByRole("link", { name: "See what you posted" })).toHaveAttribute("href", "/dashboard?folder=posted");
+    expect(await axeViolations(page)).toEqual([]);
+  }, 20_000);
+
+  it("reaches every side panel from the folder menu on a 320px phone without horizontal scroll", async () => {
+    await mount("/dashboard", {}, { width: 320, height: 640 });
+    await browserExpect(rows().first()).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    await page.getByRole("button", { name: "Open folders" }).click();
+    await page.getByTestId("nav-tool-notes").click();
+    const panel = page.getByTestId("panel-connector-notes");
+    await browserExpect(panel).toBeFocused();
+    const box = (await panel.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(320);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  });
+});
+
+describe("Motion", () => {
+  // Animations still moving something (opacity or position): CSS animations, scripted ones, and transform/opacity transitions.
+  const running = () => page.evaluate(() => document.getAnimations().filter(animation => animation.playState === "running")
+    .map(animation => {
+      const target = (animation.effect as KeyframeEffect | null)?.target as HTMLElement | null;
+      const kind = animation instanceof CSSAnimation ? animation.animationName : animation instanceof CSSTransition ? `transition:${animation.transitionProperty}` : "script";
+      return { name: kind, target: target?.dataset.testid ?? null };
+    })
+    .filter(animation => !animation.name.startsWith("transition:") || /transform|opacity|scale|translate/.test(animation.name)));
+
+  const after = async (id: string) => { const ids = await order(); return ids[ids.indexOf(id) + 1]; };
+  // With the app's styles the row tools appear on hover over the row's right side; click its text like a person would.
+  const openRow = (id: string) => page.getByTestId(`row-inbox-${id}`).click({ position: { x: 24, y: 12 } });
+
+  it("moves focus to the next story when a focused row is marked not relevant, and keeps Undo", async () => {
+    await mount("/dashboard?tab=stories");
+    await browserExpect(rows()).toHaveCount(7);
+    const next = await after("b1");
+    await openRow("b1");
+    await browserExpect(page.getByTestId("row-inbox-b1")).toBeFocused();
+    await page.keyboard.press("e");
+    await browserExpect(page.getByTestId("row-inbox-b1")).toHaveCount(0);
+    await browserExpect(page.getByTestId(`row-inbox-${next}`)).toBeFocused();
+    await browserExpect(page.getByTestId(`row-inbox-${next}`)).toHaveAttribute("aria-current", "true");
+    expect(await page.evaluate(() => (window as any).__toasts.at(-1).title)).toBe("Marked not relevant");
+    await page.evaluate(() => (window as any).__toasts.at(-1).action.props.onClick());
+    await browserExpect(page.getByTestId("row-inbox-b1")).toHaveCount(1);
+    // From the reading pane, focus stays on the pane's button, which now acts on the next story.
+    await openRow("d1");
+    await page.getByLabel("Story actions").getByRole("button", { name: "Mark not relevant" }).click();
+    await browserExpect(page.getByTestId("row-inbox-d1")).toHaveCount(0);
+    await browserExpect(page.getByLabel("Story actions").getByRole("button", { name: "Mark not relevant" })).toBeFocused();
+  }, 20_000);
+
+  it("eases panels in and rows out with the app's styles, and settles to the final state", async () => {
+    await mount("/dashboard?tab=stories", {}, undefined, { styles: appCss });
+    await page.getByTestId("button-connector-notes").click();
+    // The panel slides in (CSS animation "enter", 200ms)…
+    await expect.poll(running, { timeout: 1000, interval: 10 }).toContainEqual({ name: "enter", target: "panel-connector-notes" });
+    // …and ends fully in place.
+    await expect.poll(running).toEqual([]);
+    expect(await page.getByTestId("panel-connector-notes").evaluate(element => [getComputedStyle(element).opacity, getComputedStyle(element).transform])).toEqual(["1", "none"]);
+    await openRow("c1");
+    await page.keyboard.press("e");
+    await expect.poll(running, { timeout: 1000, interval: 10 }).toContainEqual({ name: "script", target: null });
+    await browserExpect(page.getByTestId("row-inbox-c1")).toHaveCount(0);
+    await expect.poll(running).toEqual([]);
+  }, 20_000);
+
+  it("shows the final state at once with reduced motion: no moving animations, everything visible", async () => {
+    await mount("/dashboard?tab=stories", {}, undefined, { styles: appCss, reducedMotion: "reduce" });
+    await browserExpect(rows()).toHaveCount(7);
+    await page.getByTestId("button-connector-notes").click();
+    await browserExpect(page.getByTestId("panel-connector-notes")).toBeVisible();
+    expect(await running()).toEqual([]);
+    expect(await page.getByTestId("panel-connector-notes").evaluate(element => [getComputedStyle(element).opacity, getComputedStyle(element).transform])).toEqual(["1", "none"]);
+    await page.getByTestId("nav-folder-shortlist").click();
+    await browserExpect(page.getByTestId("row-inbox-s1")).toBeVisible();
+    expect(await running()).toEqual([]);
+    await page.getByTestId("nav-folder-for-you").click();
+    await browserExpect(rows()).toHaveCount(5);
+    const next = await after("c1");
+    await openRow("c1");
+    await page.keyboard.press("e");
+    await browserExpect(page.getByTestId("row-inbox-c1")).toHaveCount(0);
+    expect(await running()).toEqual([]);
+    await browserExpect(page.getByTestId(`row-inbox-${next}`)).toBeFocused();
+    await page.getByRole("button", { name: "Close Notes" }).click();
+    await browserExpect(page.getByRole("complementary", { name: "Notes" })).toHaveCount(0);
+  }, 20_000);
+});
+
 describe("Accessibility (axe, WCAG 2.1 AA)", () => {
   it("has no violations in the main Inbox views, the composer and the side panels", async () => {
     const draft = { id: "dr1", publishStatus: "draft", content: "Draft text\nMore", platform: "linkedin", tone: "professional", status: "draft", createdAt: hoursAgo(30), updatedAt: hoursAgo(2) };
@@ -1007,17 +1257,18 @@ describe("Accessibility (axe, WCAG 2.1 AA)", () => {
     await check("inline composer");
     await page.getByTestId("button-inbox-compose").click();
     await check("floating composer");
-    for (const panel of ["notes", "watchlist", "plan", "more"]) {
+    for (const panel of ["notes", "watchlist", "plan", "sources"]) {
       await page.getByTestId(`button-connector-${panel}`).click();
       await page.getByTestId(`panel-connector-${panel}`).waitFor();
       await check(`panel ${panel}`);
     }
-    await page.getByTestId("button-quick-settings").click();
+    await openQuickSettings();
     await page.getByTestId("panel-connector-settings").waitFor();
     await check("quick settings");
     await page.getByTestId("nav-folder-drafts").click();
     await page.getByTestId("row-post-dr1").click();
     await check("drafts folder");
+    await openMore();
     await page.getByTestId("nav-folder-snoozed").click();
     await check("snoozed folder");
     expect(found).toEqual({});

@@ -591,7 +591,11 @@ describe("editorial generation UI (mocked browser)", { timeout: 15_000 }, () => 
         const style = getComputedStyle(element);
         return style.borderTopColor === style.borderRightColor && style.borderTopColor === style.borderBottomColor && style.borderTopColor === style.borderLeftColor;
       })).toBe(true);
-      await browserExpect(card).toHaveCSS("transition-property", reducedMotion === "reduce" ? "none" : "box-shadow");
+      // Flat cards (Dec 2026 redesign): hover/focus tint the border instead of raising a shadow.
+      const transition = await card.evaluate(element => getComputedStyle(element).transitionProperty);
+      if (reducedMotion === "reduce") expect(transition).toBe("none");
+      else { expect(transition).toContain("border-color"); expect(transition).not.toContain("box-shadow"); }
+      await browserExpect(card).toHaveCSS("box-shadow", "none");
     }
     await articlePlatformTrigger().click(); await page.getByTestId("button-generate-selected").click();
     const skeleton = page.getByTestId("social-preview-linkedin").locator("output span").first();

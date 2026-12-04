@@ -139,7 +139,7 @@ export default function OverviewPage() {
           </section>
           {!isLoading && !hasError && (
             <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.7fr)_minmax(17rem,0.75fr)]" data-testid="section-next-action-row">
-            <Card data-testid="card-personalized-briefing" className="relative overflow-hidden border-primary/20 bg-gradient-to-br from-primary/[0.08] via-card to-card shadow-sm">
+            <Card data-testid="card-personalized-briefing" className="relative overflow-hidden border-primary/20 bg-gradient-to-br from-primary/[0.08] via-card to-card">
               <div className="pointer-events-none absolute -right-12 -top-16 size-48 rounded-full bg-primary/[0.08] blur-2xl" aria-hidden="true" />
               <CardContent className="relative grid grid-cols-1 gap-6 p-5 pt-5 sm:p-7 sm:pt-7 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
                 <div>

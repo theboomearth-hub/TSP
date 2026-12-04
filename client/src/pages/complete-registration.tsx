@@ -2,6 +2,8 @@ import { useEffect, useRef } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { CARD, ENTER, H1, LEAD, PILL } from "@/components/calm-ui";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { track } from "@/lib/analytics-consent";
 
@@ -48,22 +50,22 @@ export default function CompleteRegistrationPage({ existingFirstName, existingLa
   const accountMissing = message.includes("not found");
 
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-background px-4">
+    // The same calm surface as sign-up and setup, so the verification link lands somewhere familiar.
+    <div className="flex min-h-[100dvh] items-center justify-center bg-muted/30 px-4 py-10">
       {registration.isError ? (
-        <div role="alert" className="w-full max-w-sm space-y-4 rounded-xl border bg-card p-6 text-center">
-          <p className="font-heading text-lg font-semibold">{accountMissing ? "We couldn't find your account" : "We couldn't finish creating your account"}</p>
-          <p className="text-sm text-muted-foreground">{accountMissing ? "Please sign up again." : "Please try again in a moment."}</p>
-          {accountMissing
-            ? <Button asChild><Link href="/sign-up">Sign up again</Link></Button>
-            : <Button type="button" onClick={() => registration.mutate()} disabled={registration.isPending}>Try again</Button>}
+        <div role="alert" className={cn(CARD, "w-full max-w-md p-6 text-center sm:p-10")}>
+          <h1 className={H1}>{accountMissing ? "We couldn't find your account" : "We couldn't finish your account"}</h1>
+          <p className={cn(LEAD, "mt-3")}>{accountMissing ? "Please sign up again." : "Please try again in a moment."}</p>
+          <div className="mt-8">
+            {accountMissing
+              ? <Button asChild size="lg" className={cn(PILL, "w-full")}><Link href="/sign-up">Sign up again</Link></Button>
+              : <Button type="button" size="lg" className={cn(PILL, "w-full")} onClick={() => registration.mutate()} disabled={registration.isPending}>Try again</Button>}
+          </div>
         </div>
       ) : (
-        <div role="status" className="flex flex-col items-center gap-4">
-          <div className="relative flex h-14 w-14 items-center justify-center">
-            <span className="absolute inset-0 rounded-full border-2 border-primary/20" />
-            <span className="absolute inset-0 animate-spin rounded-full border-2 border-b-transparent border-l-transparent border-r-transparent border-t-primary" />
-          </div>
-          <p className="text-sm text-muted-foreground">Setting up your account…</p>
+        <div role="status" className={cn("flex flex-col items-center gap-5 text-center", ENTER)}>
+          <img src="/logo-mark.png" alt="" aria-hidden="true" className="h-12 w-12 rounded-card" />
+          <p className="font-heading text-xl font-semibold tracking-tight text-foreground">Setting up your account…</p>
         </div>
       )}
     </div>

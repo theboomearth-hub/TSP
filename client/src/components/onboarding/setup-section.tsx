@@ -28,14 +28,14 @@ function Pick({ kind, label, name, choice, selected, disabled, onToggle }: {
   const evidence = choice ? evidenceLabel(choice) : undefined;
   const headlines = choice?.evidence?.headlines ?? [];
   return (
-    <div className={cn("flex flex-col rounded-lg border bg-card", selected ? "border-primary border-[1.5px]" : "border-border")}>
+    <div className={cn("flex flex-col rounded-card border bg-card", selected ? "border-primary border-[1.5px]" : "border-border/70")}>
       <button
         type="button"
         aria-pressed={selected}
         aria-label={`${selected ? "Remove" : "Select"} ${label} ${name}`}
         disabled={disabled}
         onClick={() => onToggle(kind, name)}
-        className="flex min-h-11 flex-col items-start gap-0.5 rounded-lg px-3.5 py-2.5 text-left hover:bg-accent/50 disabled:cursor-not-allowed disabled:opacity-60"
+        className="flex min-h-11 flex-col items-start gap-0.5 rounded-card px-4 py-3 text-left hover:bg-accent/50 disabled:cursor-not-allowed disabled:opacity-60"
       >
         <span className="flex w-full items-start justify-between gap-2">
           <span className="font-medium [overflow-wrap:anywhere]">{name}</span>
@@ -45,9 +45,9 @@ function Pick({ kind, label, name, choice, selected, disabled, onToggle }: {
         {choice?.reason && <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{choice.reason}</span>}
       </button>
       {headlines.length > 0 && (
-        <div className="px-3.5 pb-2.5">
+        <div className="px-4 pb-3">
           <button type="button" aria-expanded={open} aria-label={`Why ${name}?`} onClick={() => setOpen(value => !value)}
-            className="min-h-8 text-xs font-medium text-primary underline-offset-2 hover:underline">{open ? "Hide headlines" : "Why?"}</button>
+            className="min-h-8 text-xs font-medium text-primary underline decoration-transparent underline-offset-4 transition-[color,text-decoration-color] duration-fast ease-out hover:decoration-current">{open ? "Hide headlines" : "Why?"}</button>
           {open && (
             <ul aria-label={`Headlines behind ${name}`} className="mt-1 space-y-1.5">
               {headlines.map(headline => <li key={headline} className="border-l-2 border-secondary pl-2 text-xs leading-snug [overflow-wrap:anywhere]">{headline}</li>)}
@@ -79,9 +79,9 @@ export function SetupSection({ title, kinds, state, agentActive, selected, looku
       </div>
 
       {state.status === "error" && (
-        <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm">
+        <div role="alert" className="flex flex-wrap items-center gap-2 rounded-card border border-destructive/40 bg-destructive/5 p-4 text-sm">
           <span>{state.error ?? "The agent couldn't finish this step."} Add your own below or try again.</span>
-          <Button type="button" variant="outline" size="sm" onClick={onRetry}>Try again</Button>
+          <Button type="button" variant="outline" size="sm" className="rounded-full px-4" onClick={onRetry}>Try again</Button>
         </div>
       )}
 
@@ -96,7 +96,7 @@ export function SetupSection({ title, kinds, state, agentActive, selected, looku
 
       {running && !total && (
         <div aria-hidden="true" className={grid}>
-          {[0, 1, 2].map(index => <div key={index} className="h-20 animate-pulse rounded-lg bg-muted" />)}
+          {[0, 1, 2].map(index => <div key={index} className="h-20 rounded-card bg-muted" />)}
         </div>
       )}
 
@@ -121,7 +121,7 @@ export function SetupSection({ title, kinds, state, agentActive, selected, looku
               </div>
             );
           })}
-          {state.refreshing && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Sparkles className="h-4 w-4 shrink-0 animate-pulse" />Finding more based on your picks…</p>}
+          {state.refreshing && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Sparkles className="h-4 w-4 shrink-0" />Finding more based on your picks…</p>}
         </div>
       )}
       {aiPeople && <p className="text-xs text-muted-foreground">People marked “AI suggestion” come from the AI's general knowledge, not recent news.</p>}

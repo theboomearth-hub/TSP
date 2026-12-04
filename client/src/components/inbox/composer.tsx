@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Bookmark, BookmarkCheck, CalendarClock, ChevronDown, Maximize2, Minimize2, Minus, MoreVertical, Reply, Search, Sparkles, Square, Trash2, Undo2, X, Linkedin } from "lucide-react";
+import { Bookmark, BookmarkCheck, CalendarClock, Check, ChevronDown, Link2, Maximize2, Minimize2, Minus, MoreVertical, Reply, Search, Sparkles, Square, Trash2, Undo2, X, Linkedin } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -525,10 +525,13 @@ export function ComposerProvider({ children, onConnectLinkedIn, sidePanelOpen = 
           {floats.map(compose => <ComposeCard key={compose.key} compose={compose} />)}
         </div>}
         {maximized && <div className="fixed inset-0 z-30 bg-foreground/30" aria-hidden="true" onClick={() => actions.patch(maximized.key, { maximized: false })} />}
-        {actions.pending && <div role="status" aria-live="polite" className="fixed bottom-5 left-5 z-50 flex items-center gap-2 rounded-md bg-foreground py-2 pl-4 pr-2 text-sm text-background shadow-lg" data-testid="pending-post">
+        {/* A toast above the page: it keeps the toasts' elevation. */}
+        {/* Slides up 8px and fades in (180ms); the check draws in as the click is accepted. */}
+        {actions.pending && <div role="status" aria-live="polite" className="fixed bottom-5 left-5 z-50 flex items-center gap-2 rounded-card border border-border/70 bg-card py-1.5 pl-2.5 pr-1.5 text-sm text-foreground shadow-lg motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-2 duration-normal ease-out" data-testid="pending-post">
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-success text-success-foreground motion-safe:animate-in motion-safe:zoom-in-50 motion-safe:fade-in-0 duration-normal ease-out" aria-hidden="true"><Check className="h-3.5 w-3.5" strokeWidth={3} /></span>
           <span>Posting to LinkedIn in {actions.pending.left}s…</span>
-          <Button size="sm" variant="ghost" className="text-background hover:bg-background/15 hover:text-background" onClick={() => actions.finishPending(false)}>Undo</Button>
-          <Button size="sm" variant="ghost" className="text-background hover:bg-background/15 hover:text-background" onClick={() => actions.finishPending(true)}>Post now</Button>
+          <Button variant="ghost" className="rounded-full px-3" onClick={() => actions.finishPending(false)}>Undo</Button>
+          <Button variant="outline" className="rounded-full border-border px-3" onClick={() => actions.finishPending(true)}>Post now</Button>
         </div>}
       </ActionsContext.Provider>
     </ComposerContext.Provider>
@@ -578,10 +581,13 @@ function ComposeCard({ compose }: Readonly<{ compose: Compose }>) {
   return (
     <section role={float ? "dialog" : "region"} aria-label={float ? `Compose: ${title}` : "Draft my take"} onKeyDown={onKeyDown} data-testid={`compose-${compose.mode}`}
       data-compose-key={compose.key} onFocusCapture={() => actions.touch(compose.key)}
-      className={cn("pointer-events-auto flex min-w-0 flex-col overflow-hidden border bg-card shadow-lg",
-        float ? "rounded-t-md" : "mt-5 rounded-md shadow-sm",
-        float && (compose.minimized ? "w-72" : compose.maximized ? "fixed inset-x-[8vw] bottom-[6vh] top-[6vh] z-40 rounded-md" : "h-[min(36rem,85vh)] w-[32rem] max-lg:h-[85vh] max-lg:w-full"))}>
-      <header className={cn("flex h-10 shrink-0 items-center gap-1 pl-3 pr-1 text-sm font-semibold", float ? "bg-foreground text-background" : "border-b")}>
+      className={cn("pointer-events-auto flex min-w-0 flex-col overflow-hidden border border-border/70 bg-card",
+        // The inline composer is a card (no shadow); the floating window is a dialog over the page and keeps its elevation.
+        // A floating window opens with a 180ms fade and a scale from 0.98 (from its bottom edge, where it docks).
+        float ? "origin-bottom rounded-t-card shadow-lg motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-[0.98] duration-normal ease-out" : "mt-5 rounded-card",
+        float && (compose.minimized ? "w-72" : compose.maximized ? "fixed inset-x-[8vw] bottom-[6vh] top-[6vh] z-40 rounded-card" : "h-[min(36rem,85vh)] w-[32rem] max-lg:h-[85vh] max-lg:w-full"))}>
+      {/* A light header, like the rest of the workspace (no dark panels). */}
+      <header className={cn("flex h-11 shrink-0 items-center gap-1 border-b border-border/70 pl-4 pr-1 font-heading text-sm font-semibold", float ? "bg-muted/60" : "bg-card")}>
         {float
           ? <button type="button" className="min-w-0 flex-1 truncate text-left" onClick={() => actions.patch(compose.key, { minimized: !compose.minimized, ...(compose.minimized ? { focusToken: Date.now() } : {}) })}>{title}</button>
           : <span className="flex min-w-0 flex-1 items-center gap-2"><Reply className="h-4 w-4 shrink-0" aria-hidden="true" />Draft my take</span>}
@@ -599,9 +605,11 @@ function ComposeCard({ compose }: Readonly<{ compose: Compose }>) {
           {actions.ready && linkedInAccount?.profileImageUrl && <img src={linkedInAccount.profileImageUrl} alt="" className="h-5 w-5 rounded-full" aria-hidden="true" />}
           <span className="font-medium">{actions.ready ? (linkedInAccount?.accountName || "Your LinkedIn profile") : "LinkedIn not connected"}</span>
         </div>
-        {topicMode ? <TopicPanel compose={compose} stories={stories} /> : <div className="flex min-h-9 items-center gap-2 border-b px-3 text-xs">
+        {topicMode ? <TopicPanel compose={compose} stories={stories} /> : <div className="flex min-h-9 items-center gap-2 border-b border-border/70 px-3 text-xs">
           <span className="w-16 shrink-0 text-muted-foreground">Based on</span>
-          <span className="min-w-0 truncate rounded bg-muted px-2 py-0.5">{compose.source ? compose.source.headline : "Your own idea"}</span>
+          {/* Named like the site's product pictures: "Source: <outlet>", then the story itself. */}
+          {compose.source?.source && <SourceChip name={compose.source.source} />}
+          <span className={cn("min-w-0 truncate", !compose.source && "rounded-full bg-muted px-2.5 py-0.5")}>{compose.source ? compose.source.headline : "Your own idea"}</span>
         </div>}
         <label className="flex min-h-9 items-center gap-2 border-b px-3 text-xs">
           <span className="w-16 shrink-0 text-muted-foreground">Angle</span>
@@ -610,12 +618,12 @@ function ComposeCard({ compose }: Readonly<{ compose: Compose }>) {
         </label>
         <textarea ref={bodyRef} value={compose.body} onChange={event => actions.update(compose.key, { body: event.target.value })} aria-label="Post text"
           placeholder="Write your post, or use Help me write below." className={cn("min-h-0 w-full flex-1 resize-none bg-transparent px-3 py-2 text-sm leading-relaxed outline-none", !float && "min-h-[10rem]")} data-testid="compose-body" />
-        {compose.writtenFrom && compose.body.trim() && <p className="mx-3 mb-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground" data-testid="compose-written-from">
+        {compose.writtenFrom && compose.body.trim() && <p className="mx-3 mb-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground" data-testid="compose-written-from">
           {compose.writtenFrom.label === "headlines" && <span className="rounded-full bg-amber-500/10 px-2 py-0.5 font-medium text-amber-800 dark:text-amber-300" title="The full articles couldn't be read; check the originals before posting.">Written from headlines</span>}
           {compose.writtenFrom.label === "opinion" && <span className="rounded-full bg-muted px-2 py-0.5 font-medium text-foreground" title="No related stories were found; the post states your view and makes no factual claims.">Opinion, no sources</span>}
-          {compose.writtenFrom.sources.length > 0 && <span>Sources: {compose.writtenFrom.sources.join(", ")}</span>}
+          {compose.writtenFrom.sources.map(source => <SourceChip key={source} name={source} />)}
         </p>}
-        <div className="mx-3 mb-2 flex flex-wrap items-center gap-1.5 rounded-md border bg-muted/40 p-1.5">
+        <div className="mx-3 mb-2 flex flex-wrap items-center gap-1.5 rounded-card border border-border/70 bg-muted/40 p-1.5">
           <Sparkles className="ml-1 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
           <input value={compose.take} onChange={event => actions.update(compose.key, { take: event.target.value })} maxLength={2000} aria-label="Your take"
             placeholder={!compose.source && !topicMode ? "Describe your idea" : stories && !stories.length ? "Your take: your opinion or experience (needed)" : "Your take: your opinion or experience (optional)"}
@@ -638,7 +646,7 @@ function ComposeCard({ compose }: Readonly<{ compose: Compose }>) {
           </DropdownMenu>
           {compose.generating
             ? <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => actions.stop(compose.key)}><Square className="mr-1 h-3 w-3" aria-hidden="true" />Stop</Button>
-            : <Button size="sm" className="h-8 text-xs" onClick={() => void actions.generate(compose.key)} data-testid="button-help-me-write">Help me write</Button>}
+            : <Button size="sm" variant="outline" className="h-8 rounded-full border-border bg-card px-3 text-xs" onClick={() => void actions.generate(compose.key)} data-testid="button-help-me-write"><Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />Help me write</Button>}
           {compose.previousBody !== undefined && !compose.generating && <Button size="sm" variant="ghost" className="h-8 px-2 text-xs" aria-label="Restore previous text"
             onClick={() => { actions.update(compose.key, { body: compose.previousBody! }); actions.patch(compose.key, { previousBody: undefined, notice: "Previous text restored." }); }}><Undo2 className="h-3.5 w-3.5" aria-hidden="true" /></Button>}
         </div>
@@ -660,15 +668,16 @@ function ComposeCard({ compose }: Readonly<{ compose: Compose }>) {
             <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => actions.patch(compose.key, { confirmDiscard: false })}>Keep it</Button>
           </div>
         </div>}
-        <footer className="flex shrink-0 items-center gap-1 border-t px-2 py-2">
-          <span className="inline-flex overflow-hidden rounded-md">
+        <footer className="flex shrink-0 items-center gap-1 border-t border-border/70 px-2 py-2">
+          {/* The window's one primary action, as a pill: post (or approve and post), with scheduling on the arrow. */}
+          <span className="inline-flex overflow-hidden rounded-full">
             {/* One rule everywhere: this click is the review of exactly this text, with an undo window. */}
-            <Button className="rounded-r-none px-5" disabled={(empty || over) && actions.ready} onClick={() => void actions.post(compose.key)} data-testid="button-compose-post"
+            <Button className="rounded-l-full rounded-r-none pl-5 pr-4" disabled={(empty || over) && actions.ready} onClick={() => void actions.post(compose.key)} data-testid="button-compose-post"
               title={actions.ready ? `Posts exactly this text to LinkedIn after a ${actions.undoSeconds}-second undo window${actions.requireReview ? ", and records your review of it" : ""}.` : undefined}>
               {actions.ready ? (actions.requireReview ? "Approve & post" : "Post") : "Connect LinkedIn"}
             </Button>
             <DropdownMenu>
-              <DropdownMenuTrigger asChild><Button className="rounded-l-none border-l border-primary-foreground/30 px-2" disabled={empty || over || !actions.ready} aria-label="Schedule options"><ChevronDown className="h-4 w-4" aria-hidden="true" /></Button></DropdownMenuTrigger>
+              <DropdownMenuTrigger asChild><Button className="rounded-l-none rounded-r-full border-l border-primary-foreground/30 pl-2 pr-3" disabled={empty || over || !actions.ready} aria-label="Schedule options"><ChevronDown className="h-4 w-4" aria-hidden="true" /></Button></DropdownMenuTrigger>
               <DropdownMenuContent align="start" side="top">
                 <DropdownMenuLabel>Schedule post</DropdownMenuLabel>
                 <DropdownMenuItem onSelect={() => void actions.schedule(compose.key, tomorrow)}>Tomorrow morning<span className="ml-auto pl-4 text-xs text-muted-foreground">{scheduleLabel(tomorrow)}</span></DropdownMenuItem>
@@ -679,10 +688,10 @@ function ComposeCard({ compose }: Readonly<{ compose: Compose }>) {
               </DropdownMenuContent>
             </DropdownMenu>
           </span>
-          {actions.ready && <span className="ml-1 hidden text-[11px] text-muted-foreground sm:inline">Undo for {actions.undoSeconds}s</span>}
+          {actions.ready && <span className="ml-1 hidden text-xs text-muted-foreground sm:inline">Undo for {actions.undoSeconds}s</span>}
           <span className="ml-auto" />
-          <span className="text-[11px] text-muted-foreground" aria-live="polite">{compose.saving ? "Saving…" : compose.draft && compose.draft.content === compose.body ? "Saved" : ""}</span>
-          <span className={cn("px-1 text-[11px] tabular-nums", over ? "font-semibold text-destructive" : "text-muted-foreground")}>{compose.body.length.toLocaleString()}/{LINKEDIN_CHARACTER_LIMIT.toLocaleString()}</span>
+          <span className="text-xs text-muted-foreground" aria-live="polite">{compose.saving ? "Saving…" : compose.draft && compose.draft.content === compose.body ? "Saved" : ""}</span>
+          <span className={cn("px-1 text-xs tabular-nums", over ? "font-semibold text-destructive" : "text-muted-foreground")}>{compose.body.length.toLocaleString()}/{LINKEDIN_CHARACTER_LIMIT.toLocaleString()}</span>
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-8 w-8" aria-label="More options"><MoreVertical className="h-4 w-4" aria-hidden="true" /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end" side="top">
@@ -738,9 +747,9 @@ function TopicPanel({ compose, stories }: Readonly<{ compose: Compose; stories?:
                   onChange={() => actions.togglePick(compose.key, story.id)} />
                 <div className="min-w-0 flex-1">
                   <a href={story.url} target="_blank" rel="noopener noreferrer" className="line-clamp-2 font-medium text-foreground hover:underline">{story.title}</a>
-                  <p className="text-[11px] text-muted-foreground">{storyMeta(story)}{story.fullText ? " · Full text" : ""}{story.origin === "discover" ? " · In your Discover" : ""}</p>
+                  <p className="text-xs text-muted-foreground">{storyMeta(story)}{story.fullText ? " · Full text" : ""}{story.origin === "discover" ? " · In your Discover" : ""}</p>
                 </div>
-                <button type="button" className="mt-0.5 shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-60" disabled={saved}
+                <button type="button" className="mt-0.5 shrink-0 rounded p-0.5 text-muted-foreground transition duration-fast ease-out hover:text-foreground motion-safe:active:scale-95 disabled:opacity-60" disabled={saved}
                   aria-label={saved ? `Saved to Shortlist: ${story.title}` : `Save to Shortlist: ${story.title}`} title={saved ? "In your Shortlist" : "Save to Shortlist"}
                   onClick={() => void actions.saveStory(compose.key, story.id)}>{saved ? <BookmarkCheck className="h-3.5 w-3.5" aria-hidden="true" /> : <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />}</button>
               </li>;
@@ -760,7 +769,14 @@ function TopicPanel({ compose, stories }: Readonly<{ compose: Compose; stories?:
 }
 
 function HeaderButton({ label, onClick, children }: Readonly<{ label: string; onClick: () => void; children: ReactNode }>) {
-  return <button type="button" aria-label={label} title={label} onClick={onClick} className="flex h-8 w-8 items-center justify-center rounded hover:bg-muted/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">{children}</button>;
+  return <button type="button" aria-label={label} title={label} onClick={onClick} className="flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground transition-colors duration-fast ease-out hover:bg-background hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">{children}</button>;
+}
+
+/** "Source: <outlet>", as in the site's product pictures. */
+function SourceChip({ name }: Readonly<{ name: string }>) {
+  return <span className="inline-flex max-w-[14rem] shrink-0 items-center gap-1 rounded-full bg-info-subtle px-2.5 py-0.5 font-medium text-info" data-testid="compose-source-chip">
+    <Link2 className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="truncate">Source: {name}</span>
+  </span>;
 }
 
 function SchedulePicker({ open, onOpenChange, onSchedule }: Readonly<{ open: boolean; onOpenChange: (open: boolean) => void; onSchedule: (at: Date) => void }>) {

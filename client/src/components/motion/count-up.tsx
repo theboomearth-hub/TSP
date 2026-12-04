@@ -1,45 +1,33 @@
-import { useEffect, useRef, useState } from "react";
-import { useInView, useReducedMotion } from "framer-motion";
+import { useRef, useState } from "react";
+import { useEnterFromBelow } from "./entrance";
 
 interface CountUpProps {
   value: string; // e.g. "10K+", "500K+", "95%"
   className?: string;
 }
 
-// Animates the leading numeric portion of a display string from 0 up to its
-// value once scrolled into view, preserving the original suffix (K+, %, ...).
+// Shows the real value from the first render (prerendered HTML, screenshots, reduced motion).
+// Only when the number starts below the fold does it briefly count up as it scrolls into view.
 export function CountUp({ value, className }: CountUpProps) {
   const ref = useRef<HTMLSpanElement>(null);
-  const isInView = useInView(ref, { once: true, margin: "-80px" });
-  const shouldReduceMotion = useReducedMotion();
+  const [counting, setCounting] = useState<string | null>(null);
 
   const match = value.match(/^([\d.]+)(.*)$/);
   const numeric = match ? Number.parseFloat(match[1]) : null;
   const suffix = match ? match[2] : "";
 
-  const [display, setDisplay] = useState(shouldReduceMotion || numeric === null ? value : `0${suffix}`);
-
-  useEffect(() => {
-    if (shouldReduceMotion || numeric === null || !isInView) return;
-    const duration = 1200;
+  useEnterFromBelow(ref, () => {
+    if (numeric === null || !Number.isFinite(numeric)) return;
+    const duration = 800;
     const start = performance.now();
-    let frame: number;
-
     const tick = (now: number) => {
       const progress = Math.min((now - start) / duration, 1);
-      const eased = 1 - (1 - progress) ** 3;
-      const current = numeric * eased;
-      setDisplay(`${Number.isInteger(numeric) ? Math.round(current) : current.toFixed(1)}${suffix}`);
-      if (progress < 1) frame = requestAnimationFrame(tick);
+      const current = numeric * (1 - (1 - progress) ** 3);
+      setCounting(progress < 1 ? `${Number.isInteger(numeric) ? Math.round(current) : current.toFixed(1)}${suffix}` : null);
+      if (progress < 1) requestAnimationFrame(tick);
     };
+    requestAnimationFrame(tick);
+  });
 
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [isInView, shouldReduceMotion, numeric, suffix]);
-
-  return (
-    <span ref={ref} className={className}>
-      {shouldReduceMotion || numeric === null ? value : display}
-    </span>
-  );
+  return <span ref={ref} className={className}>{counting ?? value}</span>;
 }

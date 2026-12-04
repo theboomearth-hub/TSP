@@ -281,3 +281,10 @@
     inset: -1px;
   }
 }
+
+/* Product demo: prerendered on its finished frame. While client/index.html's pre-paint flag is set (the app is
+   about to run with motion allowed), show the opening frame instead, so the demo never flashes from finished back
+   to empty before it plays. ProductDemo clears the flag once React owns the frame. */
+html[data-demo-prep] [data-demo-later] { opacity: 0 !important; visibility: hidden !important; transition: none !important; }
+html[data-demo-prep] [data-demo-early] { opacity: 1 !important; visibility: visible !important; transition: none !important; }
+html[data-demo-prep] [data-demo-approve] { background-color: hsl(var(--primary)) !important; color: hsl(var(--primary-foreground)) !important; }

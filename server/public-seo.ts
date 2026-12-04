@@ -44,22 +44,22 @@ const pages: Record<string, PublicPage> = {
   "/": {
     title: "AI LinkedIn Posts From Your Industry News | TheSocialPundit",
     description: "TheSocialPundit turns current industry news into thoughtful LinkedIn posts in your voice. Review and approve every draft before it publishes.",
-    lastmod: "2026-11-18",
+    lastmod: "2026-12-04",
   },
   "/how-it-works": {
     title: "How It Works: AI LinkedIn Posts From Industry News | TheSocialPundit",
     description: "See how TheSocialPundit finds current news in your field, drafts thoughtful LinkedIn posts in your voice, and waits for your approval before publishing.",
-    lastmod: "2026-11-18",
+    lastmod: "2026-12-04",
   },
   "/use-cases": {
     title: "Use Cases | TheSocialPundit",
     description: "Explore how TheSocialPundit helps professionals turn industry news into thoughtful LinkedIn posts, in their voice and under their control.",
-    lastmod: "2026-11-18",
+    lastmod: "2026-12-04",
   },
   "/pricing": {
     title: "Pricing: Plans for AI LinkedIn Posts | TheSocialPundit",
     description: "Start building professional authority for free, then upgrade when you need the complete creation, scheduling, publishing, and performance workflow.",
-    lastmod: "2026-10-21",
+    lastmod: "2026-12-04",
     schema: pricingFaqJsonLd(),
   },
   [FREE_TOOLS_HUB_PATH]: { ...FREE_TOOLS_HUB_SEO, jsonLd: freeToolsHubJsonLd() },

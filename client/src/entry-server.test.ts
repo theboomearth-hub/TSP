@@ -13,7 +13,7 @@ describe("request-time pricing renderer", () => {
     const html = await render("/pricing", { plans: [plan] });
     expect(html).toContain("$73.11");
     expect(html).toContain("Current allowance");
-    expect(html).toContain("One-time access; no automatic renewal");
+    expect(html).toContain("Pay once. No automatic renewal.");
     expect(html).not.toContain("Loading current plans");
     expect(html.match(/<h1[\s>]/g)).toHaveLength(1);
   });
@@ -35,5 +35,21 @@ describe("request-time pricing renderer", () => {
     expect(html).not.toContain("<script>unsafe</script>");
     expect(html).toContain("Global checkout opens soon");
     expect(html).not.toContain("Choose &lt;script");
+  });
+});
+
+describe("prerendered home page demo", () => {
+  it("ships the finished frame, so crawlers and visitors without JavaScript see the whole flow", async () => {
+    const html = await render("/");
+    const demo = html.slice(html.indexOf('data-testid="hero-visual"'));
+    expect(html).toContain('data-demo-step="9"');
+    expect(demo).toContain("Scheduled · 9:00 tomorrow");
+    expect(demo).toContain("Approved");
+    // The finished parts are rendered visible; the opening placeholders are hidden.
+    const later = [...demo.matchAll(/data-demo-later="" class="([^"]*)"/g)].map(match => match[1]);
+    expect(later.length).toBeGreaterThanOrEqual(6);
+    for (const classes of later) expect(classes).not.toMatch(/(^|\s)opacity-0(\s|$)/);
+    const placeholders = demo.match(/data-demo-early="" class="([^"]*)"/)?.[1] ?? "";
+    expect(placeholders).toMatch(/(^|\s)opacity-0(\s|$)/);
   });
 });

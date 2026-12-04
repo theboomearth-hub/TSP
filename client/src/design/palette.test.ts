@@ -118,8 +118,8 @@ describe("Ink & Cobalt authored palette", () => {
 describe("owned chrome adoption guardrails", () => {
   it.each([
     "../pages/auth.tsx", "../pages/how-it-works.tsx", "../components/site-header.tsx", "../components/site-footer.tsx",
-    "../components/newsletter-signup.tsx", "../components/landing/authority-loop.tsx", "../components/landing/final-cta.tsx",
-    "../components/landing/markets.tsx", "../components/landing/announcement-bar.tsx",
+    "../components/newsletter-signup.tsx", "../components/landing/final-cta.tsx", "../components/landing/hero.tsx",
+    "../components/landing/how-it-works.tsx", "../components/landing/field-examples.tsx", "../components/landing/why.tsx",
   ])("%s migrates complete light pairs without on-dark overrides", (file) => {
     expect(source(file)).not.toContain("surface-ink");
     expect(source(file)).not.toContain("secondary-on-dark");

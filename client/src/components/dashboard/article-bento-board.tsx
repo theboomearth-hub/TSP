@@ -191,9 +191,9 @@ export function ArticleBentoBoard({ composer: c }: Readonly<{ composer: CreatePo
     <div className="dashboard-gutter shrink-0 border-b bg-card px-4 py-2 sm:px-6">
       <div className="dashboard-container flex max-w-7xl flex-wrap items-center gap-1.5">
         <div className="flex shrink-0 items-center gap-1 rounded-lg bg-muted p-0.5" aria-label="Editor views">
-          <Button variant={!showingVersions ? "secondary" : "ghost"} size="sm" aria-pressed={!showingVersions} className={!showingVersions ? "shadow-sm" : ""}
+          <Button variant={!showingVersions ? "secondary" : "ghost"} size="sm" aria-pressed={!showingVersions} className={!showingVersions ? "border border-border/70" : ""}
             onClick={() => c.goToStep(c.main ? "review" : "source")} disabled={locked}><FileText className="h-4 w-4" />Document</Button>
-          <Button variant={showingVersions ? "secondary" : "ghost"} size="sm" aria-pressed={showingVersions} className={showingVersions ? "shadow-sm" : ""}
+          <Button variant={showingVersions ? "secondary" : "ghost"} size="sm" aria-pressed={showingVersions} className={showingVersions ? "border border-border/70" : ""}
             onClick={() => runAction("versions")} disabled={locked || !c.main}>Versions{counts.total ? ` (${counts.total})` : ""}</Button>
         </div>
         <div className="hidden min-w-0 flex-wrap items-center gap-1.5 sm:flex">
@@ -234,7 +234,7 @@ export function ArticleBentoBoard({ composer: c }: Readonly<{ composer: CreatePo
         })}</div>
         {c.copyStatus && <WorkflowStatus>{c.copyStatus}</WorkflowStatus>}
       </section> : <div className="mx-auto min-w-0 max-w-7xl">
-        <article aria-label="Editable document" className="min-w-0 rounded-xl border bg-card px-5 py-7 shadow-sm sm:px-10 sm:py-10">
+        <article aria-label="Editable document" className="min-w-0 rounded-card border border-border/70 bg-card px-5 py-7 sm:px-10 sm:py-10">
           <div className="mb-5 flex min-h-11 flex-wrap items-center gap-2 border-b pb-3 text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 font-medium text-foreground"><FileText className="h-3.5 w-3.5" />Your document</span>
             {c.canUndoSuggestion && <span role="status"> · AI update ready</span>}
@@ -287,7 +287,7 @@ export function ArticleBentoBoard({ composer: c }: Readonly<{ composer: CreatePo
             {c.chat.messages.map(message => <div key={message.id} className={message.role === "user" ? "ml-5 rounded-md bg-muted p-2" : "mr-5 p-2"}><span className="mb-1 block text-xs font-medium text-muted-foreground">{message.role === "user" ? "You" : "Pundit"}</span><p className="whitespace-pre-wrap break-words">{message.content}</p></div>)}
           </div>}
           {c.chat.pending && !c.generation.pending && !c.generation.recoverable && <WorkflowStatus tone="warning" actions={<Button variant="outline" onClick={c.discardSuggestion}>Dismiss interrupted suggestion</Button>}>A previous suggestion was interrupted. No new AI attempt has been started.</WorkflowStatus>}
-          <div className="rounded-xl border bg-card p-2 shadow-sm transition-colors focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/10">
+          <div className="rounded-card border border-border/70 bg-card p-2 transition-colors focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/10">
             {showStarters && <div className="mb-1 flex flex-wrap gap-1.5" aria-label="Suggested prompts">
               {starters.map(starter => <Button key={starter} type="button" variant="outline" size="sm" className="shrink-0 rounded-full text-xs font-normal text-muted-foreground"
                 disabled={!c.persistence.ready} onClick={() => { c.setChatInput(starter); focusChat(); }}><Sparkles className="h-3.5 w-3.5 text-primary" />{starter}</Button>)}

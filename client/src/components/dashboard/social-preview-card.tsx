@@ -180,7 +180,7 @@ export function SocialPreviewCard({ composer: c, platform, state }: Readonly<{
     initial={reducedMotion ? false : { opacity: 0, y: 6 }}
     animate={{ opacity: 1, y: 0 }}
     transition={{ duration: reducedMotion ? 0 : 0.22, ease: EASE }}
-    className="min-w-0 overflow-hidden rounded-[6px] border border-border bg-card text-card-foreground shadow-sm transition-shadow duration-200 hover:shadow-md focus-within:shadow-md motion-reduce:transition-none"
+    className="min-w-0 overflow-hidden rounded-[6px] border border-border bg-card text-card-foreground transition-colors duration-200 hover:border-primary/30 focus-within:border-primary/40 motion-reduce:transition-none"
   >
     <header className="flex flex-wrap items-center gap-3 border-b px-4 py-3">
       <Avatar className="h-10 w-10">

@@ -1,21 +1,20 @@
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
-import { AnnouncementBar } from "@/components/landing/announcement-bar";
 import { Hero } from "@/components/landing/hero";
-import { PlatformStrip } from "@/components/landing/platform-strip";
-import { AuthorityLoop } from "@/components/landing/authority-loop";
-import { ProductShowcase } from "@/components/landing/product-showcase";
-import { Markets } from "@/components/landing/markets";
-import { IndustriesShowcase } from "@/components/landing/industries-showcase";
-import { UseCasesPreview } from "@/components/landing/use-cases-preview";
-import { AudienceDirectory } from "@/components/landing/audience-directory";
-import { Trust } from "@/components/landing/trust";
-import { NewsletterBanner } from "@/components/landing/newsletter-banner";
+import { ProductCards } from "@/components/landing/how-it-works";
+import { FieldTabs } from "@/components/landing/field-examples";
+import { HonestFacts } from "@/components/landing/why";
+import { SameStory } from "@/components/landing/same-story";
 import { FAQ } from "@/components/landing/faq";
 import { FinalCTA } from "@/components/landing/final-cta";
 import { StickyMobileCta } from "@/components/landing/sticky-mobile-cta";
 import { SEO } from "@/components/seo";
 
+/**
+ * Visual first: show the product, don't describe it. The hero demo, the product grid, your field,
+ * honest facts, the same story written two ways, common questions and one last call to action.
+ * Copy lives in components/landing/landing-content.ts.
+ */
 export default function LandingPage() {
   return (
     <div className="flex min-h-screen flex-col bg-background">
@@ -23,19 +22,13 @@ export default function LandingPage() {
         canonical="/"
         description="TheSocialPundit turns current industry news into thoughtful LinkedIn posts in your voice. Review and approve every draft before it publishes."
       />
-      <AnnouncementBar />
       <SiteHeader />
       <main className="flex-1">
         <Hero />
-        <PlatformStrip />
-        <AuthorityLoop />
-        <ProductShowcase />
-        <Markets />
-        <UseCasesPreview />
-        <AudienceDirectory />
-        <IndustriesShowcase />
-        <Trust />
-        <NewsletterBanner />
+        <ProductCards />
+        <FieldTabs />
+        <HonestFacts />
+        <SameStory />
         <FAQ />
         <FinalCTA />
       </main>

@@ -184,6 +184,7 @@ describe("Topic discovery: strategy, ideas, check-in and plan", () => {
       .toMatchObject([{ state: "used", idea: { id: MYTH, title: "Myth vs reality: Retail media" } }]);
     await browserExpect(page.getByTestId(`row-idea-${MYTH}`)).toContainText("Drafted");
 
+    await page.getByTestId("button-checkin-start").click();
     await page.getByTestId("input-checkin-win").fill("Closed a pricing workshop with a new client");
     await page.getByTestId("button-checkin-save").click();
     const week = await page.evaluate(() => (window as any).__weekStart);
@@ -201,6 +202,25 @@ describe("Topic discovery: strategy, ideas, check-in and plan", () => {
     await browserExpect(page.getByRole("heading", { name: /^Week of/ }).first()).toBeVisible();
     expect(await calls("POST", /\/(schedule|publish-now)$/)).toEqual([]);
   }, 45_000);
+
+  it("keeps the check-in to one quiet row above the ideas, opened inline with Start", async () => {
+    await mount("/dashboard?folder=ideas", { strategy: savedStrategy, revision: 1 });
+    const row = page.getByTestId("card-checkin");
+    await browserExpect(row).toContainText("Weekly check-in · 3 quick prompts");
+    await browserExpect(page.getByTestId("input-checkin-win")).toBeHidden();
+    // The row sits on the list's header line, so the first idea shows straight away.
+    const [checkin, firstIdea] = await Promise.all([row.boundingBox(), page.locator('[data-testid^="row-idea-"]').first().boundingBox()]);
+    expect(checkin!.height).toBeLessThanOrEqual(52);
+    expect(firstIdea!.y).toBeLessThan(checkin!.y + checkin!.height + 2);
+    // One chip per idea: its pillar.
+    await browserExpect(page.getByTestId(`row-idea-${MYTH}`).locator("span.rounded.border")).toHaveText(["Retail media"]);
+    await page.getByTestId("button-checkin-start").click();
+    await browserExpect(page.getByTestId("button-checkin-start")).toHaveAttribute("aria-expanded", "true");
+    await browserExpect(page.getByTestId("input-checkin-win")).toBeFocused();
+    await page.getByTestId("button-checkin-start").click();
+    await browserExpect(page.getByTestId("input-checkin-win")).toBeHidden();
+    expect(await page.evaluate(() => (window as any).__calls.filter((call: Call) => call.method !== "GET"))).toEqual([]);
+  }, 30_000);
 
   it("drafts a story idea from its source, hides and restores ideas, saves and navigates with j/k", async () => {
     await mount("/dashboard?folder=ideas", { strategy: savedStrategy, revision: 1, checkin: { weekStart: "2026-11-16", answers: { win: "", lesson: "", question: "" } } });
@@ -333,6 +353,7 @@ describe("Topic discovery: strategy, ideas, check-in and plan", () => {
     await mount("/dashboard?folder=ideas", { strategy: savedStrategy, revision: 1, staleWeek: "2026-01-05" });
     const week = await page.evaluate(() => (window as any).__weekStart);
     // A tab opened last week: its Save is refused and the answers stay for this week.
+    await page.getByTestId("button-checkin-start").click();
     await page.getByTestId("input-checkin-win").fill("Shipped the pricing page");
     await page.getByTestId("button-checkin-save").click();
     await expect.poll(lastToast).toBe("A new week has started");

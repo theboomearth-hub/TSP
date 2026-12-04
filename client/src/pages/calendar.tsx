@@ -15,6 +15,7 @@ import { PageBody, PageHeader, PageToolbar } from "@/components/dashboard/page-h
 import { WorkflowStatus } from "@/components/dashboard/workflow-status";
 import { CalendarGrid, SuggestionCard, calendarStatus, calendarDayKey as dayKey, calendarDay as utcMidnight, shiftCalendarDay as addDays } from "@/components/dashboard/calendar-planner";
 import { ScheduleArticleModal } from "@/components/schedule-article-modal";
+import { WorkspaceEmptyState } from "@/components/inbox/empty-state";
 import { useAppTourSignal } from "@/components/app-tour";
 import { ScheduleTargetActions } from "@/components/publishing-target-actions";
 import { PublishingPlatformSelector, SchedulingConfirmation, SchedulingReadinessActions } from "@/components/publishing-platform-selector";
@@ -45,7 +46,7 @@ function ScheduledPost({ item, timeZone, onDragStart, onDragEnd, onReschedule, h
 }>) {
   const movable = canChangeSchedule(item);
   const status = calendarStatus(item);
-  return <article data-linked-draft={highlighted || undefined} draggable={movable} onDragStart={onDragStart} onDragEnd={onDragEnd} className={`min-w-0 rounded-md border border-border p-3 text-sm shadow-sm ${highlighted ? "bg-accent ring-2 ring-primary ring-offset-2" : "bg-card"}`}>
+  return <article data-linked-draft={highlighted || undefined} draggable={movable} onDragStart={onDragStart} onDragEnd={onDragEnd} className={`min-w-0 rounded-md border border-border p-3 text-sm ${highlighted ? "bg-accent ring-2 ring-primary ring-offset-2" : "bg-card"}`}>
     {highlighted && <p className="mb-2 font-medium text-accent-foreground">Linked draft schedule</p>}
     <div className="flex flex-wrap items-center justify-between gap-2">
       <Badge variant="outline" className="max-w-full whitespace-normal break-words bg-background text-xs">{item.targets?.map((target) => getPlatformMeta(target.platform).label).join(" + ") || item.draft?.platform || "Post"}</Badge>
@@ -308,6 +309,8 @@ export default function CalendarPage() {
             <span data-testid="calendar-count">{(view === "week" ? weekDays.reduce((count, day) => count + (itemsByDay.get(dayKey(day))?.length ?? 0), 0) : listItems.length)} posts {view === "week" ? "this week" : "this month"}{filtered ? " match your filters" : ""}{view !== "list" && periodSuggestions > 0 && ` · ${suggestionCountLabel(periodSuggestions)} from your plan`}</span>
             <div className="flex flex-wrap gap-3"><span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-info" />Scheduled</span><span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-success" />Published</span><span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-warning" />Needs attention</span>{view !== "list" && suggestionsByDay.size > 0 && <span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full border border-muted-foreground" />Suggested</span>}</div>
           </div>
+          {/* Month, Week and Agenda cross-fade (120ms) when you switch. */}
+          <div key={view} className="motion-safe:animate-in motion-safe:fade-in-0 duration-fast ease-out">
           {view !== "list" ? <CalendarGrid days={view === "week" ? weekDays : monthDays} selectedDay={cursor} todayKey={todayKey} timeZone={timeZone} week={view === "week"}
             itemsByDay={itemsByDay} suggestionsByDay={suggestionsByDay} dragging={Boolean(draggedItem)} linkedDraftId={requestedDraftId} onSelect={selectDay}
             onDragStart={setDraggedItem} onDragEnd={() => setDraggedItem(null)} onDrop={rescheduleToDay} /> :
@@ -316,12 +319,12 @@ export default function CalendarPage() {
                 <h3 className="border-b pb-2 text-sm font-semibold">{formatCalendarDate(utcMidnight(key), "UTC", { weekday: "long", month: "long", day: "numeric" })}</h3>
                 {itemsByDay.get(key)?.map(item => <ScheduledPost key={item.id} item={item} timeZone={timeZone} highlighted={item.draftId === requestedDraftId}
                   onDragStart={() => setDraggedItem(item)} onDragEnd={() => setDraggedItem(null)} onReschedule={() => { selectDay(utcMidnight(key)); openReschedule(item); }} />)}
-              </section>) : <div className="rounded-xl border border-dashed bg-card p-8 text-center">
-                <CalendarDays className="mx-auto mb-3 h-8 w-8 text-muted-foreground" /><h3 className="font-semibold">{filtered ? "No matching posts this month" : "A fresh month to plan"}</h3>
-                <p className="mt-2 text-sm text-muted-foreground">{filtered ? "Clear a filter or try another month." : "Choose a draft from the queue to get your next post on the calendar."}</p>
-                {periodSuggestions > 0 && <><p className="mt-3 text-sm text-muted-foreground">Your plan has {suggestionCountLabel(periodSuggestions)} for this month.</p><Button variant="outline" size="sm" className="mt-3" onClick={() => setView("month")}>See them in Month</Button></>}
-              </div>}
+              </section>) : <WorkspaceEmptyState vignette={filtered ? "search" : "calendar"} heading="h3" className="rounded-card border border-border/70 bg-card"
+                title={filtered ? "No matching posts this month" : "A fresh month to plan"}
+                body={filtered ? "Clear a filter or try another month." : periodSuggestions > 0 ? `Your plan has ${suggestionCountLabel(periodSuggestions)} for this month.` : "Choose a draft from the queue to get your next post on the calendar."}
+                action={periodSuggestions > 0 ? <Button variant="outline" className="rounded-full border-border px-5" onClick={() => setView("month")}>See them in Month</Button> : undefined} />}
             </div>}
+          </div>
         </section>
         <aside className="min-w-0 space-y-5">
           {view !== "list" && <section ref={dayPanel} aria-label="Selected day" className="overflow-hidden rounded-xl border bg-card">
