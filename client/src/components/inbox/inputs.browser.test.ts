@@ -110,7 +110,7 @@ describe("Inputs panel", () => {
     await mount(emptyState({ forwarding: { available: false, domain: null } }));
     await browserExpect(page.getByText("LinkedIn is the focus today.", { exact: false })).toBeVisible();
     await browserExpect(page.getByRole("link", { name: "Open integrations" })).toHaveAttribute("href", "/dashboard/settings?tab=integrations");
-    await browserExpect(page.getByTestId("text-forwarding-unavailable")).toHaveText("Newsletter forwarding is not available in this environment.");
+    await browserExpect(page.getByTestId("text-forwarding-unavailable")).toHaveText("Newsletter forwarding is coming soon.");
     await browserExpect(page.getByTestId("button-create-forwarding-address")).toHaveCount(0);
     await browserExpect(page.getByRole("heading", { name: "Save from any page" })).toBeVisible();
   }, 20_000);

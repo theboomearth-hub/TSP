@@ -53,7 +53,19 @@ describe("calendar target controls", () => {
   it.each(["publishing", "unknown", "published", "cancelled"])("does not offer unsafe controls for %s", (status) => {
     const html = render(status);
     expect(html).not.toContain("<button");
-    if (status === "unknown") expect(html).toContain("delivery could have succeeded");
-    if (status === "publishing") expect(html).toContain("Cancellation is no longer safe");
+    if (status === "unknown") expect(html).toContain("Needs checking");
+    if (status === "publishing") expect(html).toContain("can&#x27;t be cancelled");
+  });
+
+  it("asks the author two plain questions about an unconfirmed post, without the operator form", () => {
+    const html = renderToStaticMarkup(React.createElement(ScheduleTargetActions, { item: {
+      id: "s", draftId: "d", scheduledPublishAt: new Date(0).toISOString(), status: "unknown",
+      targets: [{ id: "t", platform: "linkedin", status: "unknown", revision: 3, executionMode: "live" }],
+    } }));
+    expect(html).toContain("Is this post on LinkedIn?");
+    expect(html).toContain("It&#x27;s on LinkedIn");
+    expect(html).toContain("It&#x27;s not there — post again");
+    expect(html).toContain("https://www.linkedin.com/in/me/recent-activity/all/");
+    expect(html).not.toMatch(/reconciliation|provider|receipt|worker/i);
   });
 });

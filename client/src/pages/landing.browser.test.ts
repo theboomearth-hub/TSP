@@ -64,7 +64,7 @@ describe("landing page", () => {
     try {
       await expect(page.getByRole("heading", { level: 1 }).innerText()).resolves.toBe("Turn industry news into LinkedIn influence.");
       const hero = page.getByTestId("section-hero");
-      await expect(hero.getByRole("link", { name: "Build my LinkedIn presence" }).getAttribute("href")).resolves.toBe("/sign-up");
+      await expect(hero.getByRole("link", { name: "Start free" }).getAttribute("href")).resolves.toBe("/sign-up");
       await expect(hero.getByRole("link", { name: "See how it works" }).getAttribute("href")).resolves.toBe("/how-it-works");
     } finally { await page.close(); }
   });
@@ -152,7 +152,7 @@ describe("landing page", () => {
       expect(text).not.toContain("Your industry goes here.");
       expect(text).toContain("These are examples, not limits.");
       expect(text).toContain("No preset required");
-      await expect(section.getByRole("link", { name: "Build your LinkedIn brief" }).getAttribute("href")).resolves.toBe("/sign-up");
+      await expect(section.getByRole("link", { name: "Start free" }).getAttribute("href")).resolves.toBe("/sign-up");
     } finally { await page.close(); }
   });
 

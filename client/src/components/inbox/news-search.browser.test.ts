@@ -152,7 +152,8 @@ describe("keyword news search in the Inbox", () => {
     await browserExpect(newsRows()).toHaveCount(3);
     expect((await calls("GET", /^\/api\/search\/news\?/)).map(call => call.url)).toEqual(["/api/search/news?q=retail%20media&limit=50"]);
     await browserExpect(page.getByRole("heading", { name: "News: retail media" })).toBeVisible();
-    await browserExpect(page.getByTestId("text-provider-note")).toContainText("Google News didn\u2019t answer in time");
+    await browserExpect(page.getByTestId("text-provider-note")).toContainText("Some news sources didn\u2019t answer in time");
+    await browserExpect(page.getByTestId("text-provider-note")).not.toContainText("Google");
     await browserExpect(page.getByTestId("text-news-headline-n1")).toBeVisible();
     await browserExpect(page.getByRole("region", { name: "Also covered by" })).toContainText("Commerce Report");
     await browserExpect(page.getByTestId("row-news-n3")).toContainText("In For you");

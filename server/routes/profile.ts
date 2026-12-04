@@ -96,6 +96,8 @@ export function registerProfileRoutes(app: Express) {
       const { dailyDigest, contentAlerts, productUpdates, ...profileData } = validation.data;
       const updateData = {
         ...profileData,
+        // A zone saved here was chosen by the person; it never follows the browser again.
+        ...(validation.data.timezone !== undefined ? { timezoneChosen: true } : {}),
         ...(validation.data.enabledPlatforms !== undefined ? {
           enabledPlatforms: filterEnabledPlatforms(validation.data.enabledPlatforms, disabledPlatforms),
         } : {}),

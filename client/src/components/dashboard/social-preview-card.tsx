@@ -118,8 +118,8 @@ function GeneratedPreview({ composer: c, platform, version }: Readonly<{ compose
   const validation = platformTextValidation(version.content, platform, meta.charLimit);
   return <>
     <Field label={`${meta.label} post content`} error={validation.error}
-      help={`Plain text; hashtags and links are editable.${platform === "twitter" ? " X links count as 23 platform characters." : ""} The application also limits text to ${MAX_DRAFT_CHARACTERS.toLocaleString("en-US")} raw characters (UTF-16), regardless of link weighting.`}
-      counter={`${validation.length} / ${meta.charLimit} characters · ${validation.rawLength} / ${MAX_DRAFT_CHARACTERS} raw characters${isEdited(version) ? " · Edited" : ""}`}
+      help={`Plain text; hashtags and links are editable.${platform === "twitter" ? " X links count as 23 characters." : ""}`}
+      counter={`${validation.length.toLocaleString()} / ${meta.charLimit.toLocaleString()} characters${isEdited(version) ? " · Edited" : ""}`}
       render={controlProps => editing ? <Textarea {...controlProps} value={version.content} disabled={Boolean(lockReason)}
         onChange={event => c.editVersion(platform, version.tone, event.target.value)} className="min-h-64 resize-y" data-testid={`textarea-post-content-${platform}`} />
         : <div {...controlProps} role="textbox" aria-readonly="true" aria-multiline="true" tabIndex={0} className="whitespace-pre-wrap break-words text-sm leading-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid={`text-post-content-${platform}`}>{version.content}</div>} />

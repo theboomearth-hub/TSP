@@ -1,4 +1,5 @@
 import { and, desc, eq, isNull, or, sql, gte } from "drizzle-orm";
+import { siteSearchQuery } from "./knownFeeds";
 import { db } from "../db";
 import { discoveredSites, publications, watchTerms } from "@shared/schema";
 import { normalizeKeywords } from "@shared/profile-preferences";
@@ -82,7 +83,9 @@ export async function probeDiscoveredSites(limit: number, signal?: AbortSignal, 
     const found = await discover(site.origin, signal).catch((error: unknown): FeedDiscoveryError => ({ error: error instanceof Error ? error.message : "Probe failed" }));
     // Only a real feed makes a site a publisher to crawl: a homepage alone is as often a vendor or
     // an agency as a newsroom. (People's own sources may still be plain pages.)
-    const miss = "error" in found ? found.error : found.sourceType !== "feed" ? "Only a web page, no RSS or Atom feed" : null;
+    const miss = "error" in found ? found.error : found.sourceType !== "feed" ? "Only a web page, no RSS or Atom feed"
+      // A search of a blocked site serves one person's follow; the shared crawler can't poll it.
+      : siteSearchQuery(found.feedUrl) ? "Blocks automated readers; only a site search is available" : null;
     if (miss !== null || "error" in found) {
       await db.update(discoveredSites).set({ status: "no-feed", probedAt: new Date(), note: (miss ?? "").slice(0, 300) }).where(eq(discoveredSites.id, site.id));
       continue;

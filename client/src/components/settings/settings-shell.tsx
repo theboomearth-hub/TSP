@@ -67,7 +67,7 @@ export function SettingsShell() {
       </TabsList>
     </div>
   );
-  return <SettingsNavigationGuard><main className="flex h-full min-w-0 flex-col overflow-hidden">
+  return <SettingsNavigationGuard><main className="flex h-full min-w-0 flex-col overflow-clip">
     <PageHeader width="workbench" title="Settings" subtitle="Manage your account, content, and publishing preferences." />
     <PageBody as="div" width="workbench">
         <Tabs value={active} onValueChange={selectSection} orientation={isMobile ? "horizontal" : "vertical"} className={cn("flex min-w-0 flex-col gap-6", !isMobile && "md:flex-row md:items-start")}>
@@ -77,7 +77,7 @@ export function SettingsShell() {
               {(visited.has(section) || section === active) && <>
                 {section === "account" && <AccountSettings />}
                 {section === "content" && <>
-                  <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">Voice, interests &amp; sources</h2>{contentAction && <Button onClick={contentAction.onSave} disabled={contentAction.isPending || contentAction.disabled} data-testid="button-save-content-preferences">{contentAction.isPending ? "Saving…" : "Save Content Preferences"}</Button>}</div>
+                  <div className="sticky -top-4 z-10 mb-4 flex flex-wrap items-center justify-between gap-3 border-b bg-background/95 py-2 backdrop-blur sm:-top-6"><h2 className="text-lg font-semibold">Voice, interests &amp; sources</h2>{contentAction && <Button onClick={contentAction.onSave} disabled={contentAction.isPending || contentAction.disabled} data-testid="button-save-content-preferences">{contentAction.isPending ? "Saving…" : "Save Content Preferences"}</Button>}</div>
                   <ProfileSettingsPage embedded onSaveActionChange={setContentAction} />
                   <EditorialVoiceSettings />
                 </>}

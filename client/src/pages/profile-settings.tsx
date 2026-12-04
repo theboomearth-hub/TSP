@@ -19,9 +19,11 @@ import { SourcesManagerContent } from "@/components/dashboard/sources-manager";
 import { getIndustryData } from "@/lib/industry-data";
 import type { UserProfile, InboxItem, ProfileSocialLink } from "@shared/schema";
 import { reconcileKeywords } from "@shared/profile-preferences";
-import { getSearchEdition, SEARCH_EDITIONS } from "@shared/search-editions";
+import { getSearchEdition, SEARCH_EDITIONS, type SearchEditionId } from "@shared/search-editions";
 import { publicationCandidatesSchema, reconcilePublicationCandidates, selectedPublicationCandidates, type PublicationCandidate } from "@shared/publication-preferences";
 import { PublicationSourceFeedback } from "@/components/settings/publication-source-feedback";
+import { RebuildFromFocus } from "@/components/settings/rebuild-from-focus";
+import { showWritingSamples } from "@/components/settings/editorial-voice-settings";
 import { parsePublicationCandidate } from "@/lib/publication-candidates";
 
 // Helper to extract keyword strings from weighted keywords
@@ -76,7 +78,8 @@ export default function ProfileSettingsPage({ embedded = false, onSaveActionChan
   });
   const { data: socialLinks = [], isLoading: socialLinksLoading } = useQuery<ProfileSocialLink[]>({ queryKey: ["/api/profile/social-links"] });
 
-  const { draft, setDraft, dirty, acknowledge } = useSettingsDraft(contentValues(profile));
+  const [rebuildKey, setRebuildKey] = useState(0);
+  const { draft, setDraft, dirty, acknowledge } = useSettingsDraft(contentValues(profile), rebuildKey);
   const { searchEdition, focusDescription, publications, publicationCandidates, keywords, influencers, companies } = draft;
   const setFocusDescription = (value: string) => setDraft((current) => ({ ...current, focusDescription: value }));
   const setPublications = (value: string[]) => setDraft((current) => ({
@@ -268,6 +271,16 @@ export default function ProfileSettingsPage({ embedded = false, onSaveActionChan
                 className="min-h-[100px]"
                 data-testid="input-focus-description"
               />
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <RebuildFromFocus focus={focusDescription} industry={currentUser?.industry} searchEdition={searchEdition as SearchEditionId}
+                  onRebuilt={() => setRebuildKey(key => key + 1)} />
+                <p className="text-xs text-muted-foreground">Topics feel off? Pundit can pick fresh topics, sources and people from what you wrote above.</p>
+              </div>
+              {/* Writing samples live at the bottom of Settings → Content; this jumps there and opens them read-only. */}
+              {embedded && <div className="mt-3 flex flex-wrap items-center gap-x-2 border-t pt-3 text-sm">
+                <button type="button" className="control-touch-target min-h-8 text-left font-medium text-primary underline underline-offset-4 disabled:opacity-50" onClick={() => showWritingSamples()}>Add writing samples so drafts sound like you</button>
+                <span className="text-xs text-muted-foreground">Optional. You can turn samples on or off there.</span>
+              </div>}
             </CardContent>
           </Card>
 

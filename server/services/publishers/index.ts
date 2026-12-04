@@ -25,6 +25,9 @@ export interface PublishResult {
   status?: string;
   receiptKind?: "provider_id" | "unavailable" | "none";
   error?: string;
+  /** Certain that nothing was posted (see LinkedInPublishResult.notSent). */
+  notSent?: boolean;
+  retryable?: boolean;
 }
 
 /**
@@ -45,7 +48,7 @@ export async function publishToPlatform(
   if (mode !== "live") return { ...base, success: true, status: "simulated", receiptKind: "none" };
   if (process.env.PUBLISHING_MODE !== "live") return { ...base, success: false, status: "failed", error: "Live publishing is disabled." };
   try {
-    let result: { success: boolean; postId?: string; error?: string };
+    let result: { success: boolean; postId?: string; error?: string; notSent?: boolean; retryable?: boolean };
     switch (platform) {
       case "linkedin": result = await publishToLinkedIn(scope, draftId, content, platform, media); break;
       case "twitter": result = await publishToTwitter(scope, draftId, content, platform); break;
@@ -61,6 +64,7 @@ export async function publishToPlatform(
       case "discord": case "slack": result = await publishToWebhook(platform, scope, content, media); break;
       default: return { ...base, success: false, status: "failed", error: "Adapter unavailable." };
     }
+    if (!result.success && result.notSent) return { ...base, success: false, status: "failed", notSent: true, retryable: result.retryable, error: result.error };
     if (!result.success) return { ...base, success: false, status: "unknown", error: "Provider did not confirm delivery. Reconciliation is required." };
     if (capability.receipt === "unavailable") return { ...base, success: true, status: "accepted_unverified", receiptKind: "unavailable" };
     if (!result.postId || /^(sandbox_|mock_|dryrun_)/.test(result.postId)) return { ...base, success: false, status: "unknown", error: "Provider receipt is unavailable. Reconciliation is required." };

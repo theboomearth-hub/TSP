@@ -39,7 +39,7 @@ import { useDraftPublishStatus } from "@/hooks/use-publish-status";
 import { usePublishingReadiness } from "@/hooks/use-publishing-readiness";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { ScheduleTargetActions } from "@/components/publishing-target-actions";
-import { canChangeSchedule, contentStatusGroup, draftStatusGroup, fetchDraftDetails, fetchPublishingSchedules, invalidatePublishingQueries, publicationOutcome, publishingTextValidation, scheduleConfirmationKey, selectionBlockers } from "@/lib/publishing";
+import { canChangeSchedule, contentStatusGroup, draftStatusGroup, fetchDraftDetails, fetchPublishingSchedules, invalidatePublishingQueries, publicationOutcome, publishingTextValidation, reviewApproval, scheduleConfirmationKey, selectionBlockers } from "@/lib/publishing";
 import { capturePublishingConsent, type PublishingConsent } from "@shared/publishing-consent";
 import { track } from "@/lib/analytics-consent";
 import { dateKeyInTimeZone, publishingDefaults, scheduleTimeValidation } from "@/lib/calendar";
@@ -53,6 +53,14 @@ import { HelpLink } from "@/components/help-panel";
 const attemptedDraftsKey = ["content-publish-attempts"];
 queryClient.setQueryDefaults(attemptedDraftsKey, { gcTime: Infinity });
 type ContentView = "all" | ReturnType<typeof draftStatusGroup>;
+
+/** About where LinkedIn's feed truncates a post: the first ~210 characters (or the first three lines). */
+const LINKEDIN_FOLD = 210;
+function foldPreview(text: string): string {
+  const lines = text.trim().split("\n").slice(0, 3).join("\n");
+  const cut = lines.length > LINKEDIN_FOLD ? lines.slice(0, LINKEDIN_FOLD) : lines;
+  return cut.length < lines.length || cut.length < text.trim().length ? cut.replace(/\s+\S*$/, "") + " " : cut;
+}
 
 export default function DraftsPage() {
   const search = useSearch();
@@ -201,12 +209,6 @@ export default function DraftsPage() {
     const schedule = scheduleFor(draft);
     return schedule ? draft.publishStatus === "scheduled" && canChangeSchedule(schedule) : draft.publishStatus === "draft";
   };
-
-  const approveDraftMutation = useMutation({
-    mutationFn: async (draft: Draft) => (await apiRequest("POST", `/api/drafts/${encodeURIComponent(draft.id)}/approve-publishing`, { content: draft.content, updatedAt: draft.updatedAt })).json(),
-    onSuccess: () => { void invalidatePublishingQueries(); toast({ title: "Review recorded", description: "This exact draft is approved. Nothing was published." }); },
-    onError: (error: Error) => toast({ title: "Approval not recorded", description: error.message, variant: "destructive" }),
-  });
 
   const confirmLeaveEdit = () => {
     if (editSaveLock.current || editGuard.current.saving) return false;
@@ -421,6 +423,18 @@ export default function DraftsPage() {
     const consent = consentFor(draft);
     if (publishLock.current || manualPendingRef.current || reconfirmDraftId === draft.id || !consent || trackedDraftId === draft.id || blockersFor(draft).length) return;
     publishLock.current = true;
+    // One confirmation: this dialog shows the exact text, and publishing records its review first.
+    // A refused review (the draft changed) admits nothing, so it is not tracked as an attempt.
+    const approval = reviewApproval(draft, readiness);
+    if (approval) {
+      setIsPublishing(true);
+      try { await apiRequest("POST", `/api/drafts/${encodeURIComponent(draft.id)}/approve-publishing`, approval); }
+      catch (error) {
+        toast({ title: "Not published", description: `${error instanceof Error ? error.message : "The review couldn't be recorded."} Nothing was sent.`, variant: "destructive" });
+        setIsPublishing(false); publishLock.current = false; void invalidatePublishingQueries();
+        return;
+      }
+    }
     const attempted = new Set(attemptedDraftIds).add(draft.id);
     attemptedDraftIdsRef.current = attempted;
     queryClient.setQueryData(attemptedDraftsKey, [...attempted]);
@@ -602,8 +616,9 @@ export default function DraftsPage() {
     all: "All posts",
     ready: "Drafts",
     scheduled: "Scheduled",
-    attention: "Needs attention",
-    published: "Published",
+    // Same names as the side menu (user testing: "Outbox" vs "Needs attention", "Posted" vs "Published").
+    attention: "Outbox",
+    published: "Posted",
   };
 
   return (
@@ -663,7 +678,7 @@ export default function DraftsPage() {
         </PageToolbar>
         {requestedDraftId !== null && linkedQuery.isError && <div className="mb-4"><WorkflowStatus tone={linkedQuery.error instanceof ApiError && linkedQuery.error.status === 404 ? "warning" : "error"} title={linkedQuery.error instanceof ApiError && linkedQuery.error.status === 404 ? "Linked draft not found" : "Linked draft could not be checked"} actions={<><Button variant="outline" size="sm" onClick={() => void linkedQuery.refetch()}>Retry linked draft</Button><Button variant="outline" size="sm" onClick={clearDraftLink}>Clear draft selection</Button></>}>No other draft was selected. {linkedQuery.error instanceof ApiError && linkedQuery.error.status === 404 ? "The requested draft is missing or inaccessible." : "A read failure is not evidence that the draft was removed. Refresh before publishing."}</WorkflowStatus></div>}
         {requestedDraftId !== null && linkedDraft && <div className="mb-4"><WorkflowStatus tone="info" title="Linked draft selected" actions={<Button variant="outline" size="sm" onClick={clearDraftLink}>Clear draft selection</Button>}>
-          Review this saved draft below. Saving, approval and delivery are separate; nothing was scheduled or published.
+          Review this saved draft below. Nothing has been scheduled or posted.
           {linkedDraft && !linkedDraftVisible && <p>The linked draft is hidden by your current filters.</p>}
         </WorkflowStatus></div>}
         {scheduleError && <div className="mb-4"><WorkflowStatus tone="error" actions={<Button variant="outline" size="sm" onClick={() => void invalidatePublishingQueries()}>Refresh schedule status</Button>}>Schedule details could not be loaded. Direct publishing is disabled until status can be verified.</WorkflowStatus></div>}
@@ -732,12 +747,11 @@ export default function DraftsPage() {
       <Dialog open={!!editingDraft} onOpenChange={(open) => !open && confirmLeaveEdit()}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto max-w-2xl">
           <DialogHeader>
-            <DialogTitle>Edit Draft</DialogTitle>
+            <DialogTitle>Edit draft</DialogTitle>
           </DialogHeader>
           <div className="py-4">
             <Field id="draft-edit-content" label="Draft content" error={editValidation.error} counter={<>
-              {editValidation.length} / {editValidation.maxCharacters} platform characters{editingDraft?.platform === "twitter" ? " (X links count as 23)" : ""}<br />
-              {editValidation.rawLength} / {MAX_DRAFT_CHARACTERS} raw characters (UTF-16 application cap)
+              {editValidation.length.toLocaleString()} / {editValidation.maxCharacters.toLocaleString()}{editingDraft?.platform === "twitter" ? " (X links count as 23)" : ""}
             </>} render={props =>
             <Textarea
               {...props}
@@ -754,6 +768,11 @@ export default function DraftsPage() {
                 <div className={`h-full transition-[width] motion-reduce:transition-none ${editValidation.error ? "bg-destructive" : "bg-primary"}`} style={{ width: `${Math.min((editValidation.length / editValidation.maxCharacters) * 100, 100)}%` }} />
               </div>
             </div>
+            {/* Where LinkedIn's feed cuts the post (user testing asked for a preview with the "see more" line). */}
+            {editingDraft?.platform === "linkedin" && editContent.trim().length > LINKEDIN_FOLD && <div className="mt-3 rounded-md border bg-muted/40 p-3 text-sm" data-testid="linkedin-fold-preview">
+              <p className="text-xs font-medium text-muted-foreground">In the LinkedIn feed, people see this before “…see more”:</p>
+              <p className="mt-1 whitespace-pre-wrap break-words">{foldPreview(editContent)}<span className="text-muted-foreground">…see more</span></p>
+            </div>}
           </div>
           {editRevision.status === "failed" && <WorkflowStatus tone="error" title="Could not save draft.">{editRevision.error}</WorkflowStatus>}
           <DraftRevisionNotice state={editRevision} disabled={editSaving} onRefresh={() => void refreshEdit()} onResolve={resolveEdit} />
@@ -766,7 +785,7 @@ export default function DraftsPage() {
               disabled={draftSaveBlocked(editRevision) || !!editValidation.error}
               data-testid="button-save-edit"
             >
-              {editSaving ? "Saving…" : "Save Changes"}
+              {editSaving ? "Saving…" : "Save changes"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -781,7 +800,7 @@ export default function DraftsPage() {
           <div className="space-y-3" aria-label="Selected draft confirmations">{bulkDrafts.map((draft, index) => {
             const text = publishingTextValidation(draft.content, draft.platform, readiness);
             const slot = spreadSlots[index];
-            return <section key={draft.id} className="min-w-0 rounded-md border p-3 text-sm"><h3 className="font-medium">{getPlatformMeta(draft.platform).label}</h3>{spreadAcrossWeek && <p className="text-xs text-muted-foreground">{slot ? `Scheduled for ${slot.date} at ${slot.time} (${timeZone})` : "No available slot — reduce the selection."}</p>}<p className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words">{draft.content}</p><p>{text.length}/{text.maxCharacters} platform characters · {text.rawLength}/{MAX_DRAFT_CHARACTERS} raw characters</p>{draft.media?.map(item => <p key={item.id}>{item.type}: {item.name}</p>)}</section>;
+            return <section key={draft.id} className="min-w-0 rounded-md border p-3 text-sm"><h3 className="font-medium">{getPlatformMeta(draft.platform).label}</h3>{spreadAcrossWeek && <p className="text-xs text-muted-foreground">{slot ? `Scheduled for ${slot.date} at ${slot.time} (${timeZone})` : "No available slot — reduce the selection."}</p>}<p className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words">{draft.content}</p><p>{text.length.toLocaleString()} / {text.maxCharacters.toLocaleString()} characters</p>{draft.media?.map(item => <p key={item.id}>{item.type}: {item.name}</p>)}</section>;
           })}</div>
           <label className="flex min-h-11 items-start gap-2 py-2 text-sm"><input type="checkbox" checked={bulkConfirmed} disabled={isBulkScheduling} onChange={event => setBulkConfirmedKey(event.target.checked ? bulkConfirmationKey : null)} />I confirm these texts, destinations and timezone.</label>
           {bulkWarnings.length > 0 && <WorkflowStatus tone="warning" title="Cannot schedule yet"><ul className="list-disc pl-4">{bulkWarnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></WorkflowStatus>}
@@ -820,8 +839,7 @@ export default function DraftsPage() {
               {currentPostingDraft?.content}
             </div>
             {!!currentPostingDraft?.media?.length && <ul className="text-sm">{currentPostingDraft.media.map(item => <li key={item.id}>{item.type}: {item.name}</li>)}</ul>}
-            {currentPostingDraft && readiness.profile?.requirePublishReview && !currentPostingDraft.publishApprovedAt && ["draft", "scheduled", "failed"].includes(currentPostingDraft.publishStatus) && <Button className="mt-3" variant="outline" disabled={approveDraftMutation.isPending || draftsError || postingDraftMissing} onClick={() => approveDraftMutation.mutate(currentPostingDraft)}>I reviewed this exact draft — approve publishing</Button>}
-            {approveDraftMutation.isError && <WorkflowStatus tone="error" title="Approval not recorded">{approveDraftMutation.error.message}</WorkflowStatus>}
+            {currentPostingDraft && readiness.profile?.requirePublishReview && <p className="mt-3 text-xs text-muted-foreground">Publishing also records your review of exactly this text.</p>}
           </div>
           {!!repetitionCheck.data?.matches?.length && <WorkflowStatus tone="info" title="Looks similar to a past post of yours">
             {repetitionCheck.data.matches[0].publishedAt ? `You posted something very similar on ${new Date(repetitionCheck.data.matches[0].publishedAt).toLocaleDateString()}.` : "You wrote something very similar in another draft."} Make sure that's intentional before publishing again.

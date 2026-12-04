@@ -152,8 +152,10 @@ function StrategyForm({ initial }: Readonly<{ initial: StrategyResponse }>) {
               <textarea id={`${id}-proof-${index}`} value={pillar.proof} maxLength={200} rows={2} onChange={event => setPillar(index, { proof: event.target.value })} className={`${field} mt-1 resize-none`}
                 placeholder="For example: cut cost per order by 30% for a beauty brand" />
             </li>)}</ol>
-            <Button type="button" variant="outline" size="sm" disabled={form.pillars.length >= MAX_PILLARS} data-testid="button-add-pillar"
+            {/* Hidden at the limit (user testing: "Pillars (5/5)" still offered Add pillar). */}
+            {form.pillars.length < MAX_PILLARS ? <Button type="button" variant="outline" size="sm" data-testid="button-add-pillar"
               onClick={() => set({ pillars: [...form.pillars, newPillar({ name: "", expertise: 2, proof: "" })] })}><Plus className="mr-1 h-4 w-4" aria-hidden="true" />Add pillar</Button>
+              : <p className="text-xs text-muted-foreground">You have the maximum of {MAX_PILLARS} pillars. Remove one to add another.</p>}
           </section>
 
           <section aria-labelledby={`${id}-cadence`} className="space-y-3">

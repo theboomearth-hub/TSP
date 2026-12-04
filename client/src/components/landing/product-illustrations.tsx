@@ -69,7 +69,7 @@ function PunditIllustration() {
   ];
 
   return (
-    <IllustrationFrame area="pundit" label="Illustration of Pundit building a personalised industry feed from a conversation">
+    <IllustrationFrame area="pundit" label="Illustration of Pundit building a personalized industry feed from a conversation">
       <div className="grid min-h-[25rem] gap-4 sm:grid-cols-[0.86fr_1.14fr]">
         <div className="flex flex-col rounded-2xl border border-white/10 bg-white/[0.045] p-4">
           <div className="mb-5 flex items-center gap-3">

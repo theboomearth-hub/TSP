@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Draft, UserProfile } from "@shared/schema";
 import { platformTextValidation } from "@shared/editorial";
 import { usablePost } from "./editorial";
-import { canChangeSchedule, defaultSchedulePlatforms, draftStatusGroup, fetchDraftDetails, fetchDraftPublishStatus, fetchPublishingSchedules, publicationOutcome, publishingBlocker, recheckPublishingRecovery, scheduleConfirmationKey, selectionBlockers, subscribePublishingRecovery, type PublishingSchedule, type ReadinessData } from "./publishing";
+import { canChangeSchedule, defaultSchedulePlatforms, draftStatusGroup, fetchDraftDetails, fetchDraftPublishStatus, fetchPublishingSchedules, publicationOutcome, publishingBlocker, reviewApproval, recheckPublishingRecovery, scheduleConfirmationKey, selectionBlockers, subscribePublishingRecovery, type PublishingSchedule, type ReadinessData } from "./publishing";
 import { capturePublishingConsent, assertPublishingConsent, PublishingConsentError } from "@shared/publishing-consent";
 
 const draft = { platform: "linkedin", content: "A post to review.", platformPublishRules: {} };
@@ -119,9 +119,9 @@ describe("real publishing readiness", () => {
     data.rules[0].minCharacters = 48;
     expect(publishingBlocker("twitter", linked, data)).toContain("at least 48");
     data.rules[0] = { platform: "twitter", enabled: true, maxCharacters: 46 };
-    expect(publishingBlocker("twitter", linked, data)).toContain("47/46");
+    expect(publishingBlocker("twitter", linked, data)).toContain("47 of 46");
     data.rules[0].maxCharacters = 5000;
-    expect(publishingBlocker("twitter", { ...draft, content: "x".repeat(281) }, data)).toContain("281/280");
+    expect(publishingBlocker("twitter", { ...draft, content: "x".repeat(281) }, data)).toContain("281 of 280");
   });
   it("distinguishes simulation, unverified acceptance and manual claims", () => {
     expect(publicationOutcome(schedule(["simulated"], "simulated"))).toBe("simulated");
@@ -131,10 +131,13 @@ describe("real publishing readiness", () => {
       expect(canChangeSchedule(schedule([state]))).toBe(false);
     }
   });
-  it("requires explicit review when preferences require it", () => {
+  it("records review with the final confirmation instead of blocking the destination (one approval step)", () => {
     const data = ready(); data.profile!.requirePublishReview = true;
-    expect(publishingBlocker("linkedin", draft, data)).toContain("approve");
-    expect(publishingBlocker("linkedin", { ...draft, publishApprovedAt: new Date() }, data)).toBeNull();
+    // User testing: an unapproved draft made LinkedIn "unavailable" and sent people in circles.
+    expect(publishingBlocker("linkedin", draft, data)).toBeNull();
+    const reviewed = { ...draft, updatedAt: "2026-09-17T08:00:00.000Z" };
+    expect(reviewApproval(reviewed, data)).toEqual({ content: reviewed.content, updatedAt: reviewed.updatedAt });
+    expect(reviewApproval(reviewed, ready())).toBeUndefined();
   });
   it("does not hard-disable Bluesky and prefers the draft destination over profile defaults", () => {
     expect(publishingBlocker("bluesky", draft, ready())).toBeNull();

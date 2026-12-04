@@ -9,7 +9,7 @@ import type { PersonalTrend } from "@shared/article-quality";
 function velocityLabel(trend: PersonalTrend) {
   if (trend.velocityPercent === null) return "New topic compared with the previous 7 days";
   if (trend.velocityPercent === 0) return "Same article count as the previous 7 days";
-  return `${Math.abs(trend.velocityPercent)}% ${trend.velocityPercent > 0 ? "more" : "fewer"} articles than the previous 7 days`;
+  return `${Math.round(Math.abs(trend.velocityPercent))}% ${trend.velocityPercent > 0 ? "more" : "fewer"} articles than the previous 7 days`;
 }
 
 export function PersonalTrends() {

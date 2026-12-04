@@ -108,10 +108,10 @@ export function InvitationSettings() {
   }
 
   return <Card>
-    <CardHeader><CardTitle>Invite friends</CardTitle><CardDescription>Request a single invitation for someone who has given you permission.</CardDescription></CardHeader>
+    <CardHeader><CardTitle>Invite friends</CardTitle><CardDescription>Invite a friend to get their own free TheSocialPundit account (not your workspace; to add a teammate, use Settings → Team). Only invite someone who has given you permission.</CardDescription></CardHeader>
     <CardContent className="space-y-6">
       <p className="text-sm text-muted-foreground">Up to 5 invitations a day. Your friend chooses whether to sign up; we won’t subscribe them or send reminders.</p>
-      {template.data?.enabled === false && <output id="invitation-unavailable" className="block text-sm text-muted-foreground">Sending invitations is not enabled in this environment. You can still preview the email.</output>}
+      {template.data?.enabled === false && <output id="invitation-unavailable" className="block text-sm text-muted-foreground">Sending invitations isn't switched on yet. You can still preview the email.</output>}
       <form ref={form} className="space-y-4" onSubmit={(event) => event.preventDefault()}>
         <fieldset disabled={pending} className="min-w-0 space-y-4">
           <Field id="invitation-email" label="Friend’s email" render={(controlProps) => <Input {...controlProps} type="email" maxLength={254} required autoComplete="off" value={email} onChange={(event) => { setEmail(event.target.value); setEmailValid(event.target.validity.valid); setAccepted(false); }} />} />

@@ -143,7 +143,7 @@ export function AccountMenu({ layoutSwitch }: Readonly<{ layoutSwitch?: { label:
           <DropdownMenuSeparator />
           <DropdownMenuItem onClick={() => signOut("/")} data-testid="button-navbar-logout">
             <LogOut className="w-4 h-4 mr-2" />
-            Log Out
+            Log out
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

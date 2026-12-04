@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { browserSearchEdition } from "@/lib/onboarding-suggestions";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { OnboardingWorkspace } from "@/components/onboarding/onboarding-workspace";
@@ -59,7 +60,8 @@ export default function OnboardingPage({ onSetupSaved, onSetupDone }: Readonly<O
 
   const completeOnboardingMutation = useMutation({
     mutationFn: async (data: OnboardingData) => {
-      return await apiRequest("POST", "/api/profile/complete-onboarding", data);
+      // Save the news region setup searched with; Discover used to fall back to English (US).
+      return await apiRequest("POST", "/api/profile/complete-onboarding", { ...data, searchEdition: browserSearchEdition(user?.country) });
     },
     onSuccess: (_response, data) => finishSetup(data),
     onError: () => {

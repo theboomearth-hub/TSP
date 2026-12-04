@@ -109,6 +109,8 @@ export function ShellSearch({ query, setQuery, inputRef }: Readonly<{ query: str
     // The text follows you: an Inbox filter becomes a news search and back.
     if (next === "news") { setNewsText(query); setQuery(""); } else setQuery(newsText);
     setScope(next);
+    // Leaving News for Inbox leaves its results page too (user testing: old News results stayed on screen).
+    if (next === "inbox" && newsQuery) navigate(inboxHref({}));
     inputRef.current?.focus();
   };
 
@@ -132,7 +134,7 @@ export function ShellSearch({ query, setQuery, inputRef }: Readonly<{ query: str
           if (event.key === "Escape") { event.preventDefault(); setText(""); setOpen(false); event.currentTarget.blur(); }
           else if (event.key === "ArrowDown" && trimmed) { event.preventDefault(); setOpen(true); requestAnimationFrame(() => suggestionRef.current?.focus()); }
         }}
-        placeholder={scope === "news" ? "Search news: words, \u201cphrases\u201d, source:" : "Search stories, sources and topics"}
+        placeholder={scope === "news" ? "Search news" : "Search"}
         aria-label={scope === "news" ? "Search news" : "Search your Inbox"}
         className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground" data-testid="input-inbox-search" />
       {text && <button type="button" className="rounded p-1 text-muted-foreground hover:text-foreground" aria-label="Clear search" onClick={() => { setText(""); inputRef.current?.focus(); }}><X className="h-4 w-4" aria-hidden="true" /></button>}

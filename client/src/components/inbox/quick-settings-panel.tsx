@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
@@ -59,6 +59,7 @@ export function QuickSettingsPanel() {
   const digestId = useId();
   const patchProfile = (patch: ProfilePatch) => saveProfile.mutate(patch);
 
+  const wide = useWideWindow();
   return <div className="space-y-5" data-testid="quick-settings">
     <Section title="Density">
       <Choices label="Density" value={density} onChange={value => storeDensity(value as InboxDensity)} options={[["comfortable", "Comfortable"], ["compact", "Compact"]]} />
@@ -66,6 +67,7 @@ export function QuickSettingsPanel() {
     <Section title="Reading pane">
       <Choices label="Reading pane" value={pane} onChange={value => storeReadingPane(value as ReadingPane)} options={[["right", "Right of list"], ["off", "Off"]]} />
       <p className="text-xs text-muted-foreground">Off shows the list only; open a story to read it.</p>
+      {pane === "right" && !wide && <p className="text-xs text-muted-foreground" data-testid="reading-pane-narrow">Side by side needs a window at least 1,024 pixels wide. In this window, a story opens over the list.</p>}
     </Section>
     <Section title="Undo window for posts">
       <Choices label="Undo window for posts" value={String(undoSeconds)} onChange={value => { setPostUndoSeconds(Number(value)); setUndoSeconds(Number(value)); }}
@@ -150,4 +152,17 @@ function LearnedList({ signedIn }: Readonly<{ signedIn: boolean }>) {
       </>
       : <p className="text-xs text-muted-foreground">Nothing yet. Tell us why a story isn’t relevant, or tune your feed.</p>}
   </div>;
+}
+
+/** Matches the inbox's lg breakpoint, where the list and the story sit side by side. */
+function useWideWindow(): boolean {
+  const query = "(min-width: 1024px)";
+  const [wide, setWide] = useState(() => typeof window === "undefined" || window.matchMedia(query).matches);
+  useEffect(() => {
+    const media = window.matchMedia(query);
+    const update = () => setWide(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  return wide;
 }

@@ -64,9 +64,12 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     // Slot keeps the anchor/router link as the only interactive element and composes refs.
     const child = asChild ? React.Children.only(children) as React.ReactElement<{ children?: React.ReactNode }> : null
     const content = <ButtonContent loading={loading}>{child ? child.props.children : children}</ButtonContent>
+    // An icon-only button shows its name on hover too (user testing: unlabelled toolbar icons).
+    const iconTitle = size === "icon" && !props.title && typeof props["aria-label"] === "string" ? props["aria-label"] : undefined
     return (
       <Comp
         {...props}
+        {...(iconTitle ? { title: iconTitle } : {})}
         className={cn(buttonVariants({ variant, size, className }))}
         ref={ref}
         disabled={asChild ? undefined : blocked}

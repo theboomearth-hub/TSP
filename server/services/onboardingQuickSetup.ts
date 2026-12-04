@@ -135,7 +135,9 @@ export async function runQuickSetup(input: QuickSetupRequest, actor: QuickSetupA
     retry: (work, step) => withOneRetry(work, signal, () => emit({ type: "progress", step, message: "The AI service didn't respond, so I'm trying again…" }), retryDelayMs),
   });
 
-  const { setup, fallback } = setupFromResearch(request.focusDescription, results, understanding, actor.industry);
+  const researched = setupFromResearch(request.focusDescription, results, understanding, actor.industry);
+  const setup = request.searchEdition ? { ...researched.setup, searchEdition: request.searchEdition } : researched.setup;
+  const { fallback } = researched;
   signal.throwIfAborted();
   emit({ type: "progress", step: null, message: "Saving your setup…" });
   try {

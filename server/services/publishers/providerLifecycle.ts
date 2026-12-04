@@ -1,6 +1,9 @@
 import { resolveProviderDefinition } from "./providerSandbox";
 import { publishingCapability } from "@shared/publishing-capabilities";
 
+/** Proper names for user-facing reasons (user testing saw raw ids like "twitter is not connected or active"). */
+const PROVIDER_NAMES: Record<string, string> = { linkedin: "LinkedIn", twitter: "X", threads: "Threads", bluesky: "Bluesky", mastodon: "Mastodon", facebook: "Facebook", reddit: "Reddit", medium: "Medium", devto: "DEV", hashnode: "Hashnode", telegram: "Telegram", discord: "Discord", slack: "Slack" };
+
 export type ProviderConnectionStatus = "connected" | "expired" | "missing" | "disabled" | "invalid";
 
 export interface ProviderConnectionSnapshot {
@@ -46,7 +49,7 @@ export function assessProviderConnection(
       canPublish: false,
       missingScopes: provider.requiredScopes,
       requiresRefresh: false,
-      reason: `${provider.key} is not connected or active`,
+      reason: `${PROVIDER_NAMES[provider.key] ?? provider.key} isn't connected. Connect it in Settings → Integrations.`,
     };
   }
 

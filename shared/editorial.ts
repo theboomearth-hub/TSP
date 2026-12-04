@@ -60,10 +60,11 @@ export function platformTextValidation(content: string, platform: string, maxCha
   const length = platformTextLength(content, platform);
   const rawLength = content.length;
   let error: string | null = null;
-  if (!content.trim()) error = "Enter nonblank content.";
-  else if (rawLength > MAX_DRAFT_CHARACTERS) error = `Application storage limit exceeded: ${rawLength}/${MAX_DRAFT_CHARACTERS} raw characters (UTF-16), regardless of platform link weighting.`;
-  else if (length > maxCharacters) error = `Too long: ${length}/${maxCharacters} platform characters.`;
-  else if (length < minCharacters) error = `Needs at least ${minCharacters} platform characters (currently ${length}).`;
+  // Plain words (user testing flagged "raw characters (UTF-16 application cap)").
+  if (!content.trim()) error = "Write something first.";
+  else if (rawLength > MAX_DRAFT_CHARACTERS) error = `This post is too long to save: ${rawLength.toLocaleString("en-US")} of ${MAX_DRAFT_CHARACTERS.toLocaleString("en-US")} characters. Shorten it to save.`;
+  else if (length > maxCharacters) error = `Too long: ${length.toLocaleString("en-US")} of ${maxCharacters.toLocaleString("en-US")} characters.`;
+  else if (length < minCharacters) error = `Needs at least ${minCharacters} characters (currently ${length}).`;
   return { length, rawLength, maxCharacters, error };
 }
 export function supportsArticle(platform: string): boolean {

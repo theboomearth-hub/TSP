@@ -374,6 +374,30 @@ function storyIdeas(strategy: ContentStrategy, stories: readonly StoryInput[]): 
     });
 }
 
+const ACRONYMS = new Set(["ai", "ipo", "ceo", "cfo", "cto", "cmo", "coo", "b2b", "b2c", "d2c", "dtc", "saas", "roi", "kpi", "seo", "sem", "gdpr", "dooh", "ooh", "ctv", "ott",
+  "api", "ux", "ui", "hr", "pr", "esg", "vc", "llm", "gpt", "ar", "vr", "ml", "usa", "uk", "uae", "eu", "us", "gst", "rbi", "sebi"]);
+const PROPER = new Map(["india", "china", "japan", "europe", "asia", "africa", "america", "australia", "singapore", "dubai", "london",
+  "mumbai", "delhi", "bengaluru", "bangalore", "linkedin", "google", "meta", "amazon", "apple", "microsoft", "openai", "anthropic",
+  "nvidia", "netflix", "youtube", "instagram", "tiktok"].map(word => [word, word === "linkedin" ? "LinkedIn" : word === "openai" ? "OpenAI" : word === "youtube" ? "YouTube" : word === "tiktok" ? "TikTok" : word[0].toUpperCase() + word.slice(1)]));
+
+/**
+ * A check-in answer as a headline. User testing: the note "Write a article on Anthropic ipo and how
+ * india should be looking at AI companies" became an idea title word for word. The instruction is
+ * dropped and common acronyms and names are capitalised; the person's own wording is kept.
+ */
+export function headlineFromNote(note: string): string {
+  let text = note.replace(/\s+/g, " ").trim()
+    .replace(/^(?:please\s+)?(?:can you\s+)?(?:write|draft|create|make|do|post)\s+(?:a|an|the|my|one)?\s*(?:linkedin\s+)?(?:article|post|blog(?:\s*post)?|piece|thread|note)\s+(?:on|about|regarding|covering|around)\s+/i, "")
+    .replace(/[\s.;,]+$/, "");
+  text = text.split(" ").map(word => {
+    const bare = word.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (ACRONYMS.has(bare) && word.toLowerCase() === word) return word.toUpperCase();
+    const proper = PROPER.get(bare);
+    return proper && word === word.toLowerCase() ? word.replace(bare, proper) : word;
+  }).join(" ");
+  return text ? text[0].toUpperCase() + text.slice(1) : text;
+}
+
 const EXPERIENCE: Record<CheckinField, { title: string; angle: string }> = {
   win: { title: "A recent win", angle: "Tell the story behind it: what you did, what happened and what others can reuse." },
   lesson: { title: "A lesson I learned", angle: "Share the lesson, the moment you learned it and what you do differently now." },
@@ -388,7 +412,7 @@ function experienceIdeas(strategy: ContentStrategy, checkins: readonly CheckinIn
       const pillar = matchPillar(answer, strategy.pillars);
       return [{
         id: ideaId("experience", `${checkin.weekStart}:${field}`, "story"), kind: "experience" as const, pillar,
-        title: clip(`${EXPERIENCE[field].title}: ${answer}`, 120), angle: EXPERIENCE[field].angle,
+        title: clip(`${EXPERIENCE[field].title}: ${headlineFromNote(answer)}`, 120), angle: EXPERIENCE[field].angle,
         why: `From your weekly check-in for the week of ${shortDate(checkin.weekStart)}. Your own experience is what makes a post worth reading.`,
         score: round(0.8 - 0.04 * weeksAgo + (pillar ? 0.05 : 0)),
       }];

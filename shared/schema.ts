@@ -46,6 +46,8 @@ export const userProfiles = pgTable("user_profiles", {
   defaultTone: varchar("default_tone").notNull().default("professional"),
   preferredPublishTime: varchar("preferred_publish_time").notNull().default("09:00"),
   timezone: varchar("timezone").notNull().default("UTC"),
+  /** False while `timezone` is the untouched default (migration 0067): it may follow the browser. */
+  timezoneChosen: boolean("timezone_chosen").notNull().default(false),
   requirePublishReview: boolean("require_publish_review").notNull().default(true),
   autoPublish: boolean("auto_publish").notNull().default(false),
   dailyDigest: boolean("daily_digest").notNull().default(true),

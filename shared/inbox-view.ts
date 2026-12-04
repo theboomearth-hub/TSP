@@ -1,4 +1,6 @@
 import { addedAt, sortDiscoverRows, type DiscoverRow } from "./discover";
+import { collapseStories, storyKey } from "./story-key";
+import { looksLikePressRelease } from "./source-quality";
 
 /** Gmail-style Inbox navigation for the LinkedIn workspace. Pure so URLs and ranking stay testable. */
 export const STORY_FOLDERS = ["inbox", "shortlist", "snoozed", "dismissed"] as const;
@@ -77,8 +79,12 @@ export function matchesLabel(row: Pick<DiscoverRow, "matchedKeywords">, label: s
 }
 
 /** Highest ranked first, at most one story per source, then fill from the rest. Never padded beyond real rows. */
-export function topPicks<T extends DiscoverRow>(rows: readonly T[], limit = TOP_PICKS_LIMIT): T[] {
-  const ranked = sortDiscoverRows(rows, "relevance");
+export function topPicks<T extends DiscoverRow & { articleUrl?: string | null; summary?: string | null }>(rows: readonly T[], limit = TOP_PICKS_LIMIT): T[] {
+  // One copy per story, and reporting ahead of press releases: five copies of one paid release
+  // on five sites filled Top picks in user testing (the source check alone let them all through).
+  const unique = collapseStories(sortDiscoverRows(rows, "relevance"), row => storyKey(row.headline, row.source, row.articleUrl));
+  const release = (row: T) => looksLikePressRelease({ title: row.headline, source: row.source, content: row.summary });
+  const ranked = [...unique.filter(row => !release(row)), ...unique.filter(release)];
   const picked: T[] = [];
   const sources = new Set<string>();
   for (const row of ranked) {
@@ -97,7 +103,9 @@ export function topPicks<T extends DiscoverRow>(rows: readonly T[], limit = TOP_
 
 /** Gmail list time: today shows the time, this year the date, older the full date. */
 export function inboxTimeLabel(row: DiscoverRow, now: Date = new Date(), locale?: string): string {
-  const added = addedAt(row);
+  // The publisher's date when known, so the list agrees with the story page (user testing: 27 Nov vs 26/11).
+  const published = row.publishedAt ? new Date(row.publishedAt as string | number | Date).getTime() : Number.NaN;
+  const added = Number.isFinite(published) && published <= now.getTime() ? published : addedAt(row);
   if (added === null) return "";
   const date = new Date(added);
   if (date.toDateString() === now.toDateString()) return date.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
@@ -144,4 +152,10 @@ export function snoozeLabel(until: Date, now: Date = new Date(), locale?: string
   if (days === 1) return `Tomorrow, ${time}`;
   if (days > 1 && days < 7) return `${until.toLocaleDateString(locale, { weekday: "short" })}, ${time}`;
   return `${until.toLocaleDateString(locale, { month: "short", day: "numeric", ...(until.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) })}, ${time}`;
+}
+
+/** Leaves out topics the person asked for less of ("Less about …"): user testing found them still offered as labels and chips. */
+export function withoutLessAbout(labels: readonly string[], keywordAdjustments: Readonly<Record<string, number>> | null | undefined): string[] {
+  const less = new Set(Object.entries(keywordAdjustments ?? {}).filter(([, delta]) => delta < 0).map(([label]) => label.trim().toLowerCase()));
+  return labels.filter(label => !less.has(label.trim().toLowerCase()));
 }

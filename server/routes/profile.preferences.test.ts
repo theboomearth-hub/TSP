@@ -154,6 +154,37 @@ describe.each(["patch", "onboarding"] as const)("%s shared profile contract", en
   });
 });
 
+// Every signed-in page loads GET /api/profile first; without it the app shows "We couldn't load your account".
+describe("profile GET", () => {
+  it("returns the saved profile", async () => {
+    mocks.selectWhere.mockResolvedValue([]);
+    const response = await request(app).get("/api/profile");
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ id: "profile", focusDescription, enabledPlatforms: ["linkedin", "twitter"], searchEdition: "en-IN" });
+    expect(mocks.storage.createUserProfile).not.toHaveBeenCalled();
+    expect(mocks.storage.updateUserProfile).not.toHaveBeenCalled();
+  });
+
+  it("creates a pending profile on a first visit", async () => {
+    mocks.storage.getUserProfile.mockResolvedValue(undefined);
+    mocks.selectWhere.mockResolvedValue([]);
+    const response = await request(app).get("/api/profile");
+    expect(response.status).toBe(200);
+    expect(mocks.storage.createUserProfile).toHaveBeenCalledWith(mocks.scope, expect.objectContaining({ onboardingStatus: "pending" }));
+  });
+
+  it("drops platforms an admin has turned off", async () => {
+    const response = await request(app).get("/api/profile");
+    expect(response.status).toBe(200);
+    expect(response.body.enabledPlatforms).toEqual(["linkedin"]);
+  });
+
+  it("requires a signed-in user", async () => {
+    mocks.authenticated = false;
+    expect((await request(app).get("/api/profile")).status).toBe(401);
+  });
+});
+
 describe("profile PATCH preferences", () => {
   it.each(SEARCH_EDITIONS)("saves supported edition $value without changing weighted content", async ({ value }) => {
     const response = await request(app).patch("/api/profile").send({ searchEdition: value });
@@ -204,7 +235,8 @@ describe("profile PATCH preferences", () => {
     const response = await request(app).patch("/api/profile").send(preferences);
     expect(response.status).toBe(200);
     const { dailyDigest, contentAlerts, productUpdates, ...profileOnly } = preferences;
-    expect(mocks.storage.updateUserProfile).toHaveBeenCalledWith(mocks.scope, { ...profileOnly, enabledPlatforms: ["linkedin"] });
+    // Saving a time zone here marks it as chosen, so it never follows the browser again.
+    expect(mocks.storage.updateUserProfile).toHaveBeenCalledWith(mocks.scope, { ...profileOnly, timezoneChosen: true, enabledPlatforms: ["linkedin"] });
     expect(mocks.updateEmailPreferences).toHaveBeenCalledWith(mocks.scope.userId, { dailyDigest, contentAlerts, productUpdates });
   });
 

@@ -19,7 +19,7 @@ The existing evidence/citation pipeline remains authoritative for source identit
 
 ## Voice consent, CRUD and retention
 
-Voice starts **disabled**, revision 0, with no samples. Opening Settings alone does not fetch voice data; “Manage optional voice” performs a read only. No draft history, private messages, prior generations or inferred writing history are imported. Existing saved profile tone/focus guidance remains unchanged; it is not repurposed as approved sample history.
+Voice starts **disabled**, revision 0, with no samples. Opening Settings alone does not fetch voice data; “Show my writing samples” (or the “Add writing samples so drafts sound like you” link in Voice & focus) performs a read only. No draft history, private messages, prior generations or inferred writing history are imported. Existing saved profile tone/focus guidance remains unchanged; it is not repurposed as approved sample history.
 
 GET and PATCH `/api/editorial/voice` require authentication and `profile:write:own`, including GET (no support-user read privilege is introduced). Responses are `Cache-Control: no-store`. Scope comes exclusively from authenticated middleware. Body-supplied ownership or unknown mutation fields are rejected; query parameters do not override ownership.
 

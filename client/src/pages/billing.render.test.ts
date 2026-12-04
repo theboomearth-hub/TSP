@@ -30,7 +30,7 @@ describe("rendered billing and public catalog (mocked, no browser/providers)", (
   it("renders catalog price/features and no fabricated Free fallback or renewal", () => {
     const html = render();
     expect(html).toContain("Actual catalog plan"); expect(html).toContain("$73.11"); expect(html).toContain("Actual catalog feature");
-    expect(html).toContain("Unavailable"); expect(html).toContain("Buy one interval"); expect(html).not.toContain("Renews");
+    expect(html).toContain("Unavailable"); expect(html).toMatch(/Pay for one (month|year)/); expect(html).not.toContain("Renews");
     expect(html).not.toContain("Cancel subscription");
   });
   it("does not offer cancellation for an order and labels its expiry honestly", () => {
@@ -65,7 +65,7 @@ describe("rendered billing and public catalog (mocked, no browser/providers)", (
     state.mode = "subscription"; data.plans = [{ ...plan, recurringAvailable: false }];
     const html = render(); expect(html).toContain('id="billing-cycles"'); expect(html).toContain("1–100");
     expect(html).toContain("Recurring checkout is not configured for this plan");
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>[\s\S]*?Start recurring checkout[\s\S]*?<\/button>/);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>[\s\S]*?Upgrade[\s\S]*?<\/button>/);
   });
   it("offers only global USD plans for new checkout", () => {
     data.plans = [{ ...plan, id: "inr", amount: 99900, currency: "INR" }];

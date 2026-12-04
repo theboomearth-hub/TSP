@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { reviewApproval } from '@/lib/publishing';
 import { useQuery } from '@tanstack/react-query';
 import type { Draft } from '@shared/schema';
 import {
@@ -99,7 +100,7 @@ export function ScheduleArticleModal({
     }
     actionLock.current = true; setSubmitting(true);
     try {
-      const result = existing ? await reschedule(draftId, checked.publishAt, consent) : await scheduleDraft(draftId, checked.publishAt, consent, targetPlatforms);
+      const result = existing ? await reschedule(draftId, checked.publishAt, consent) : await scheduleDraft(draftId, checked.publishAt, consent, targetPlatforms, reviewApproval(draft, readiness));
       await invalidatePublishingQueries();
       if (result) {
         onOpenChange(false);

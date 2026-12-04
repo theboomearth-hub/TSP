@@ -69,7 +69,7 @@ function ForwardNewsletters({ state }: Readonly<{ state: InputsState }>) {
 
   return <section aria-labelledby="inputs-forward-heading" className="space-y-2 rounded-md border p-3" data-testid="section-forward-newsletters">
     <h3 id="inputs-forward-heading" className="font-medium">Forward newsletters</h3>
-    {!available ? <p className="text-xs text-muted-foreground" data-testid="text-forwarding-unavailable">Newsletter forwarding is not available in this environment.</p>
+    {!available ? <p className="text-xs text-muted-foreground" data-testid="text-forwarding-unavailable">Newsletter forwarding is coming soon.</p>
       : !active ? <>
           <p className="text-xs text-muted-foreground">Get a private email address. Newsletters you forward to it add their article links to your Shortlist.</p>
           <Button size="sm" disabled={busy} onClick={() => create.mutate()} data-testid="button-create-forwarding-address">

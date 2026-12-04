@@ -65,6 +65,8 @@ describe("one-click setup", () => {
       publicationCandidates: [{ name: "Media4Growth", url: "https://www.media4growth.com/" }, { name: "exchange4media", url: "https://www.exchange4media.com/" }],
       keywords: [{ keyword: "Programmatic DOOH", weight: 1 }, { keyword: "OOH measurement", weight: 0.8 }],
       influencers: ["Ana Rao"], companies: ["Vistar Media"], recommendedIndustry: "media_advertising",
+      // The region setup searched with is saved too (user testing: Discover stayed on English (US)).
+      searchEdition: "en-IN",
     };
     expect(save).toHaveBeenCalledWith(actor.scope, "user-a", setup);
     expect(events.at(-2)).toEqual({ type: "saved", setup, degraded: false });

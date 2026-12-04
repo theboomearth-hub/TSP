@@ -8,7 +8,8 @@ const { storage, publish, email, PolicyError } = vi.hoisted(() => ({
 vi.mock("../../storage", () => ({ storage, ScheduleConflictError: class extends Error {} }));
 vi.mock("../../services/publishers", () => ({ publishToPlatform: publish }));
 vi.mock("../../services/publishing-policy", () => ({ PublishingPolicyError: PolicyError }));
-vi.mock("../../services/email", () => ({ sendAppEmail: email, emailTemplates: { postPublished: vi.fn(), postFailed: vi.fn((platform: string, reason: string) => ({ subject: `failed ${platform}`, reason })) } }));
+vi.mock("../../services/email", () => ({ sendAppEmail: email, emailTemplates: { postPublished: vi.fn(), postFailed: vi.fn((platform: string, reason: string) => ({ subject: `failed ${platform}`, reason })),
+  postNeedsCheck: vi.fn((platform: string) => ({ subject: `check ${platform}` })) } }));
 import { handlePublishDraft, type PublishDraftJobData } from "./publish-draft";
 
 function job(attemptsMade = 0) {
@@ -51,7 +52,7 @@ describe("publish delivery safety", () => {
 
   it.each([0, 1, 2])("uses Bull attemptsMade for pre-send retry %i", async (attempt) => {
     storage.authorizePublishClaim.mockRejectedValue(new Error("database temporarily unavailable"));
-    await expect(handlePublishDraft(job(attempt))).rejects.toThrow("could not be authorized");
+    await expect(handlePublishDraft(job(attempt))).rejects.toThrow("couldn't be sent to LinkedIn");
     expect(storage.finishPublishTarget).toHaveBeenCalledWith(expect.anything(), "target", attempt < 2 ? "scheduled" : "failed", expect.objectContaining({ attempt: attempt + 1 }));
   });
 
@@ -59,14 +60,38 @@ describe("publish delivery safety", () => {
     if (kind === "thrown") publish.mockRejectedValue(new Error("connection reset"));
     else publish.mockResolvedValue(kind === "missing-id" ? { success: true } : { success: false, error: "response lost" });
     const task = job();
-    await expect(handlePublishDraft(task)).rejects.toThrow("reconciliation");
+    await expect(handlePublishDraft(task)).rejects.toThrow("didn't confirm whether this post went out");
     expect(storage.finishPublishTarget).toHaveBeenCalledWith(expect.anything(), "target", "unknown", expect.anything());
     expect(task.discard).toHaveBeenCalled();
   });
 
+  it("asks the author to check (email + Outbox) when a live delivery is unconfirmed", async () => {
+    storage.getUser.mockResolvedValue({ email: "owner@example.test", name: "Owner" });
+    publish.mockResolvedValue({ success: false, mode: "live", status: "unknown", error: "response lost" });
+    await expect(handlePublishDraft(job())).rejects.toThrow("Check your LinkedIn activity");
+    expect(email).toHaveBeenCalledWith(expect.objectContaining({ type: "post_failed", subject: "check linkedin", dedupeKey: "post-check:target" }));
+  });
+
+  it("reports a LinkedIn refusal as not posted (never unknown) and does not retry it", async () => {
+    storage.getUser.mockResolvedValue({ email: "owner@example.test", name: "Owner" });
+    publish.mockResolvedValue({ success: false, mode: "live", status: "failed", notSent: true, retryable: false, error: "LinkedIn authorization has expired or was revoked. Reconnect LinkedIn and try again." });
+    const task = job();
+    await expect(handlePublishDraft(task)).rejects.toThrow("Reconnect LinkedIn");
+    expect(storage.finishPublishTarget).toHaveBeenCalledWith(expect.anything(), "target", "failed", expect.objectContaining({ errorMessage: expect.stringContaining("Reconnect LinkedIn") }));
+    expect(storage.finishPublishTarget).not.toHaveBeenCalledWith(expect.anything(), "target", "unknown", expect.anything());
+    expect(task.discard).toHaveBeenCalled();
+    expect(email).toHaveBeenCalledWith(expect.objectContaining({ dedupeKey: "post-failed:target" }));
+  });
+
+  it("schedules a retry when LinkedIn rate-limits the post", async () => {
+    publish.mockResolvedValue({ success: false, mode: "live", status: "failed", notSent: true, retryable: true, error: "LinkedIn rate limit reached. Please try publishing again later." });
+    await expect(handlePublishDraft(job(0))).rejects.toThrow("rate limit");
+    expect(storage.finishPublishTarget).toHaveBeenCalledWith(expect.anything(), "target", "scheduled", expect.anything());
+  });
+
   it("records a known provider ID on DB failure without calling provider again", async () => {
     storage.finishPublishTarget.mockRejectedValueOnce(new Error("commit failed"));
-    await expect(handlePublishDraft(job())).rejects.toThrow("reconciliation");
+    await expect(handlePublishDraft(job())).rejects.toThrow("didn't confirm whether this post went out");
     expect(publish).toHaveBeenCalledTimes(1);
     expect(storage.finishPublishTarget).toHaveBeenLastCalledWith(expect.anything(), "target", "unknown", expect.objectContaining({ publishedPostId: "post" }));
   });
@@ -103,7 +128,7 @@ describe("publish delivery safety", () => {
       dedupeKey: "post-failed:target", subject: "failed linkedin", reason: "Reconnect your LinkedIn account in Settings." }));
     email.mockClear();
     storage.authorizePublishClaim.mockRejectedValue(new Error("database temporarily unavailable"));
-    await expect(handlePublishDraft(job(0))).rejects.toThrow("could not be authorized");
+    await expect(handlePublishDraft(job(0))).rejects.toThrow("couldn't be sent to LinkedIn");
     expect(email).not.toHaveBeenCalled();
   });
 
@@ -116,7 +141,7 @@ describe("publish delivery safety", () => {
 
   it("does not notify after a stale completion CAS", async () => {
     storage.finishPublishTarget.mockResolvedValue(false);
-    await expect(handlePublishDraft(job())).rejects.toThrow("reconciliation");
+    await expect(handlePublishDraft(job())).rejects.toThrow("didn't confirm whether this post went out");
     expect(publish).toHaveBeenCalledTimes(1);
     expect(email).not.toHaveBeenCalled();
   });

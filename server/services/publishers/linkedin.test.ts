@@ -71,6 +71,8 @@ describe("LinkedIn publisher", () => {
     expect(result).toEqual({
       success: false,
       error: "LinkedIn authorization has expired or was revoked. Reconnect LinkedIn and try again.",
+      notSent: true,
+      retryable: false,
     });
   });
 
@@ -88,5 +90,21 @@ describe("LinkedIn publisher", () => {
     expect(fetch).toHaveBeenNthCalledWith(1, "https://api.linkedin.com/rest/images?action=initializeUpload", expect.anything());
     expect(fetch).toHaveBeenNthCalledWith(2, "https://upload.linkedin.test/image", expect.objectContaining({ method: "PUT" }));
     expect(fetch).toHaveBeenNthCalledWith(3, "https://api.linkedin.com/rest/posts", expect.objectContaining({ body: expect.stringContaining('"id":"urn:li:image:123"') }));
+  });
+
+  it("keeps a 5xx answer unconfirmed, because the post may exist", async () => {
+    vi.mocked(fetch).mockResolvedValue(new Response(null, { status: 502 }));
+    const result = await publishToLinkedIn(scope, "draft-1", "A useful LinkedIn post", "linkedin");
+    expect(result.success).toBe(false);
+    expect(result.notSent).toBeUndefined();
+  });
+
+  it("reports a failed image upload as not posted, before any post request", async () => {
+    getMediaAsset.mockResolvedValue({ fileName: "proof.png", contentType: "image/png", storageKey: "tenant/user/image" });
+    readMedia.mockResolvedValue(Buffer.from("image"));
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({}), { status: 500 }));
+    const result = await publishToLinkedIn(scope, "draft-1", "A useful LinkedIn post", "linkedin", [{ id: "media-1" }]);
+    expect(result).toMatchObject({ success: false, notSent: true });
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).not.toContain("https://api.linkedin.com/rest/posts");
   });
 });

@@ -2,7 +2,7 @@ import type { Express, Request, RequestHandler, Response } from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { storage, pass, scope, permissions, Unavailable, SnoozeError } = vi.hoisted(() => ({
-  storage: { getInboxItems: vi.fn(), markInboxItemUnread: vi.fn(), snoozeInboxItem: vi.fn() },
+  storage: { getInboxItems: vi.fn(), markInboxItemUnread: vi.fn(), snoozeInboxItem: vi.fn(), withoutStoryCopies: vi.fn(async (_scope: unknown, rows: unknown[]) => rows) },
   pass: (_req: unknown, _res: unknown, next: () => void) => next(),
   scope: { tenantId: "snooze-tenant", userId: "snooze-user" },
   permissions: [] as string[],

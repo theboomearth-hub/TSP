@@ -1,4 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { SearchableSelect } from "@/components/ui/searchable-select";
+import { allTimeZones } from "@/lib/time-zones";
 import { useEffect, useRef } from "react";
 import { useLocation, useSearch } from "wouter";
 import type { EmailPreferencePatch, EmailPreferenceValues } from "@shared/email-preferences";
@@ -107,7 +109,8 @@ export function NotificationSettings() {
         <div className={fieldLabelRowClassName}><Label htmlFor="digest-time">Daily digest time</Label><InfoTooltip label="Daily digest time" descriptionId="digest-time-help">Daily digests and Monday weekly summaries use this time and timezone, following daylight saving changes.</InfoTooltip></div>
         <Input id="digest-time" aria-describedby="digest-time-help" type="time" value={draft.digestTime} onChange={event => edit("digestTime", event.target.value)} />
       </div>
-      <Field id="digest-timezone" label="Digest timezone (IANA name)" render={(controlProps) => <Input {...controlProps} value={draft.digestTimezone} placeholder="Asia/Kolkata" onChange={event => edit("digestTimezone", event.target.value)} />} />
+      <SearchableSelect label="Digest timezone" value={draft.digestTimezone} options={allTimeZones(draft.digestTimezone)} onChange={zone => edit("digestTimezone", zone)}
+        searchPlaceholder="Search, e.g. Kolkata or London" emptyMessage="No matching time zone" />
       <p className="text-sm text-muted-foreground">Essential security and billing messages remain enabled.</p>
     </fieldset>
     <Button disabled={!dirty || mutation.isPending} onClick={() => mutation.mutate({ values: draft, patch: { ...edits.current } })} data-testid="button-save-notifications">{mutation.isPending ? "Saving…" : "Save Notifications"}</Button>

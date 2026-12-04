@@ -310,11 +310,12 @@ describe("Gmail-style LinkedIn Inbox", () => {
     await browserExpect(page.getByTestId("help-panel")).toHaveCount(0);
   });
 
-  it("explains Signals as counts from the user's sources, not LinkedIn trends", async () => {
+  it("explains Signals as a rise in the user's own sources, with a readable name", async () => {
     await mount("/dashboard?tab=signals");
     await browserExpect(page.getByTestId("row-signal-incrementality")).toBeVisible();
-    await browserExpect(page.getByRole("heading", { name: "incrementality" })).toBeVisible();
-    await browserExpect(page.getByText("This is not a LinkedIn trend or engagement measure.", { exact: false })).toBeVisible();
+    await browserExpect(page.getByRole("heading", { name: "Incrementality" })).toBeVisible();
+    await browserExpect(page.getByText("More of your sources are writing about this than last week", { exact: false })).toBeVisible();
+    await browserExpect(page.getByText("a rise can also come from sources you added recently", { exact: false })).toBeVisible();
     await page.getByRole("button", { name: "Show matching stories" }).click();
     await expect.poll(() => page.evaluate(() => location.search)).toBe("?tab=stories&label=incrementality");
   });
@@ -464,9 +465,10 @@ describe("Writing from a topic", () => {
       __writeWarnings: [{ code: "headlines_only", message: "Written from headlines" }] });
     const related = compose().getByRole("region", { name: "Related stories" });
     await browserExpect(related.getByRole("checkbox")).toHaveCount(4);
-    // The best three are ticked; every story says where it comes from.
-    await browserExpect(related.getByRole("checkbox", { name: /Vistar launches/ })).toBeChecked();
+    // Nothing is ticked for the person (user testing: an off-topic story was auto-ticked); every story says where it comes from.
+    await browserExpect(related.getByRole("checkbox", { name: /Vistar launches/ })).not.toBeChecked();
     await browserExpect(related.getByRole("checkbox", { name: /Outdoor screens/ })).not.toBeChecked();
+    await browserExpect(related).toContainText("Tick the ones to write from");
     await browserExpect(related).toContainText("Campaign");
     await browserExpect(related).toContainText("+1 outlet · Full text");
     await browserExpect(related).toContainText("In your Discover");
@@ -707,11 +709,11 @@ describe("Drafts, Scheduled, Posted and Outbox folders", () => {
     await browserExpect(page.getByTestId("nav-folder-drafts")).toContainText("3");
   });
 
-  it("keeps failed deliveries in Outbox with recovery in Content, never offering to post again", async () => {
+  it("keeps failed deliveries in Outbox with a plain retry, never offering a fresh Post", async () => {
     await mount("/dashboard?folder=outbox", { extra });
     await browserExpect(postRows()).toHaveCount(1);
     await browserExpect(page.getByRole("alert").filter({ hasText: "LinkedIn token expired." })).toBeVisible();
-    await browserExpect(page.getByRole("link", { name: "Review in Content" })).toHaveAttribute("href", "/dashboard/content?draft=fail");
+    await browserExpect(page.getByRole("link", { name: /Open in Content/ })).toHaveAttribute("href", "/dashboard/content?draft=fail");
     await browserExpect(page.getByLabel("Reading pane").getByRole("button", { name: /^Post|Continue in composer/ })).toHaveCount(0);
 
     await page.getByTestId("nav-folder-posted").click();

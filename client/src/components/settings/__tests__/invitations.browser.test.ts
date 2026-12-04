@@ -139,7 +139,7 @@ describe("Invite friends settings", () => {
   it("shows the disabled environment state while allowing preview", async () => {
     invitationsEnabled = false;
     await open();
-    await browserExpect(page.getByRole("status")).toContainText("not enabled");
+    await browserExpect(page.getByRole("status")).toContainText("isn't switched on yet");
     await browserExpect(send()).toBeDisabled();
     await browserExpect(send()).toHaveText("Sending unavailable");
     await fill();

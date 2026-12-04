@@ -3,6 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { randomInt, randomUUID } from "node:crypto";
 import { acquireAILease, AIProviderLimitError, type AILease } from "./aiProviderLimiter";
 import { logAIInvalidOutputDiagnostic, logAIProviderFailure, type AIAbortOrigin, type AIDiagnosticInput, type AIProviderStage } from "./aiDiagnostics";
+import { Sentry } from "../lib/sentry";
 
 const DEFAULT_OPENROUTER_MODEL = "openai/gpt-4o-mini";
 const DEFAULT_GEMINI_MODEL = "gemini-3.6-flash";
@@ -31,19 +32,21 @@ function readMaxConcurrentRequests(): number {
 }
 export const AI_MAX_CONCURRENT_REQUESTS = readMaxConcurrentRequests();
 
+// Every message is shown to end users: plain words, no operator instructions or vendor names.
+// Operators get the real cause from logs, the admin incident and /readyz (see aiHealth).
 const FAILURE_DETAILS = {
-  ai_configuration: { status: 503, message: "AI generation is not configured correctly. Ask an administrator to check the provider credentials and model." },
-  ai_quota: { status: 503, message: "AI provider quota or credits are exhausted. Wait before trying again, or ask an administrator to check provider billing and limits." },
-  ai_unavailable: { status: 503, message: "The AI provider is temporarily unavailable. Please try again later." },
-  ai_busy: { status: 503, message: "AI generation is busy. Please try again shortly." },
-  ai_timeout: { status: 504, message: "AI generation timed out. Please try again later." },
-  ai_cancelled: { status: 503, message: "AI generation was cancelled. No posts were returned." },
-  ai_invalid_output: { status: 502, message: "The AI provider did not return a usable post. Check the article content and try again." },
+  ai_configuration: { status: 503, message: "Pundit can't write right now because of a problem on our side, not anything you did. Please try again later. This attempt doesn't count toward your limit." },
+  ai_quota: { status: 503, message: "Pundit's writing service is at capacity right now. Please try again in a few minutes. This attempt doesn't count toward your limit." },
+  ai_unavailable: { status: 503, message: "Pundit's writing service is temporarily unavailable. Please try again in a few minutes." },
+  ai_busy: { status: 503, message: "Pundit is busy right now. Please try again in a moment." },
+  ai_timeout: { status: 504, message: "Writing took too long and was stopped. Please try again." },
+  ai_cancelled: { status: 503, message: "Writing was stopped. Nothing was changed." },
+  ai_invalid_output: { status: 502, message: "Pundit couldn't write a usable post from this. Try again, or pick another story." },
   ai_insufficient_source: { status: 422, message: "This article doesn't have enough readable text to write from (it may be paywalled or mostly media). Try another link or paste the article text." },
-  ai_invalid_input: { status: 400, message: "Provide a supported platform, tone, source, and non-empty article content within the allowed limits." },
-  ai_rate_limit: { status: 503, message: "The AI provider is rate limited. Please wait before trying again." },
-  ai_refusal: { status: 422, message: "The AI provider declined this request. No posts were returned." },
-  ai_budget: { status: 429, message: "The AI generation budget for this workspace has been reached. Please try again after the budget resets." },
+  ai_invalid_input: { status: 400, message: "Something in the request couldn't be used. Check the story or text and try again." },
+  ai_rate_limit: { status: 503, message: "Pundit is handling a lot of requests right now. Please wait a minute and try again." },
+  ai_refusal: { status: 422, message: "Pundit can't write about this request. Try a different story or angle." },
+  ai_budget: { status: 429, message: "This workspace has reached its writing limit for now. Please try again after it resets." },
 } as const;
 
 export class AIGenerationError extends Error {
@@ -159,7 +162,57 @@ export function aiConfigurationProblem(env: NodeJS.ProcessEnv = process.env): st
   const keys = PROVIDER_KEYS[provider];
   if (keys.some(name => env[name]?.trim())) return null;
   const why = chosen ? `AI_PROVIDER is ${provider}` : `AI_PROVIDER isn't set, so the provider defaults to ${provider}`;
-  return `AI writing is off: ${why}, but ${keys.join(" or ")} isn't set. Drafts and Pundit's setup will fail with "AI generation is not configured correctly".`;
+  return `AI writing is off: ${why}, but ${keys.join(" or ")} isn't set. Drafts and Pundit's setup will fail with ai_configuration.`;
+}
+
+/**
+ * Process-local AI health (production runs one instance). A configuration failure is a missing
+ * key, or the provider rejecting the key or model (401/403/404); it stays recorded until the next
+ * successful generation. Read by /readyz, /api/diagnostics and the admin incident observer.
+ */
+const AI_ALERT_INTERVAL_MS = 15 * 60_000;
+let configurationFailure: { at: Date; provider: AIProvider; status?: number } | null = null;
+let lastAlertAt = 0;
+let lastSuccessAt: Date | null = null;
+
+export interface AIHealth {
+  status: "ok" | "failing";
+  /** A key is set for the chosen provider (does not prove the provider accepts it). */
+  configured: boolean;
+  lastConfigurationFailureAt: string | null;
+  lastSuccessAt: string | null;
+}
+
+export function aiHealth(env: NodeJS.ProcessEnv = process.env): AIHealth {
+  const configured = aiConfigurationProblem(env) === null;
+  return {
+    status: configured && !configurationFailure ? "ok" : "failing",
+    configured,
+    lastConfigurationFailureAt: configurationFailure?.at.toISOString() ?? null,
+    lastSuccessAt: lastSuccessAt?.toISOString() ?? null,
+  };
+}
+
+function noteAISuccess() {
+  configurationFailure = null;
+  lastSuccessAt = new Date();
+}
+
+function noteAIFailure(failure: AIGenerationError, provider: AIProvider, now = Date.now()) {
+  if (failure.code !== "ai_configuration") return;
+  configurationFailure = { at: new Date(now), provider, status: failure.providerStatus };
+  if (now - lastAlertAt < AI_ALERT_INTERVAL_MS) return;
+  lastAlertAt = now;
+  const detail = aiConfigurationProblem() ?? `the ${provider} provider rejected the key or model${failure.providerStatus ? ` (HTTP ${failure.providerStatus})` : ""}`;
+  console.error(`[ai-health] ALERT: AI writing is failing for every user: ${detail}`);
+  Sentry.captureMessage(`AI writing is failing: ${detail}`, { level: "fatal", fingerprint: ["ai-configuration-failure"] });
+}
+
+/** Test hook only. */
+export function resetAIHealthForTests() {
+  configurationFailure = null;
+  lastAlertAt = 0;
+  lastSuccessAt = null;
 }
 
 /** Non-secret generation identity for cache invalidation; no credentials or URLs. */
@@ -616,9 +669,12 @@ export async function generateTextWithMetadata(prompt: string, options: Generati
   // Keep the slot until the transport settles, even if a broken adapter ignores abort.
   void operation.then(() => { activeRequests--; }, () => { activeRequests--; });
   try {
-    return await Promise.race([operation, aborted]);
+    const result = await Promise.race([operation, aborted]);
+    noteAISuccess();
+    return result;
   } catch (error) {
     const failure = normalizeFailure(error, controller.signal);
+    noteAIFailure(failure, provider);
     // Log the local abort now, even when the underlying transport ignores it.
     // The late adapter completion must not emit a duplicate or revive a result.
     if (controller.signal.aborted || execution.attempt === 0) {

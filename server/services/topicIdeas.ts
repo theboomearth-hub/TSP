@@ -1,5 +1,7 @@
 import { storage, type TenantScope } from "../storage";
+import { isPaidSyndication, looksLikePressRelease } from "@shared/source-quality";
 import { strategyRepository, type SavedStrategy } from "../repositories/strategy";
+import { inboxFeedbackRepository } from "../repositories/inboxFeedback";
 import { personalTrends, trendTopicLabels } from "./personalTrends";
 import type { InboxListItem } from "@shared/schema";
 import {
@@ -13,6 +15,8 @@ const STORY_LIMIT = 40;
 const PLAN_IDEA_POOL = 200;
 
 interface StrategyContext {
+  /** Topics the person asked for less of ("Less about …"), lower-cased. */
+  lessAbout: ReadonlySet<string>;
   timeZone: string;
   fallbackTime: string;
   saved: SavedStrategy | null;
@@ -22,10 +26,30 @@ interface StrategyContext {
   hasStrategy: boolean;
 }
 
+/**
+ * What the person taught the feed applies to ideas and suggestions too. User testing: "Less about
+ * Personal Branding" was saved, yet it stayed a suggested pillar, a topic and a suggested post.
+ */
+async function lessAboutTopics(scope: TenantScope): Promise<Set<string>> {
+  try {
+    const learned = await inboxFeedbackRepository.load(scope);
+    return new Set(Object.entries(learned.keywordAdjustments).filter(([, delta]) => delta < 0).map(([label]) => label.trim().toLowerCase()));
+  } catch { return new Set(); }
+}
+
+function suggestWithout(profile: Awaited<ReturnType<typeof storage.getUserProfile>>, lessAbout: ReadonlySet<string>): ContentStrategy {
+  return suggestStrategy(profile ? { ...profile, keywords: (profile.keywords ?? []).filter(entry => {
+    const name = typeof entry === "string" ? entry : (entry as { keyword?: unknown })?.keyword;
+    return typeof name !== "string" || !lessAbout.has(name.trim().toLowerCase());
+  }) } : profile);
+}
+
 async function loadContext(scope: TenantScope): Promise<StrategyContext> {
-  const [profile, saved] = await Promise.all([storage.getUserProfile(scope), strategyRepository.getStrategy(scope)]);
-  const suggested = suggestStrategy(profile);
+  const [profile, saved, lessAbout] = await Promise.all([storage.getUserProfile(scope), strategyRepository.getStrategy(scope), lessAboutTopics(scope)]);
+  // A suggestion leaves out what they asked for less of; a strategy they saved stays as they wrote it.
+  const suggested = suggestWithout(profile, lessAbout);
   return {
+    lessAbout,
     timeZone: safeTimeZone(profile?.timezone), fallbackTime: validTime(profile?.preferredPublishTime),
     saved, suggested, strategy: saved?.strategy ?? suggested, hasStrategy: Boolean(saved?.strategy),
   };
@@ -45,13 +69,20 @@ const toStory = (item: InboxListItem): StoryInput => ({
 async function candidates(scope: TenantScope, context: StrategyContext, now: Date): Promise<TopicIdea[]> {
   const [trendRows, stories, checkins, published] = await Promise.all([
     optional("trends", storage.getInboxDiscoveryWindow(scope, now), []),
-    optional("stories", storage.getInboxItems(scope, { status: "active", order: "relevance", snoozed: "exclude", limit: STORY_LIMIT }), []),
+    optional("stories", storage.getInboxItems(scope, { status: "active", order: "relevance", snoozed: "exclude", limit: STORY_LIMIT })
+      .then(rows => storage.withoutStoryCopies(scope, rows))
+      // A post idea is never one company's press release (user testing: the plan suggested one twice).
+      .then(rows => rows.filter(row => !isPaidSyndication(row.articleUrl) && !looksLikePressRelease({ title: row.headline, source: row.source, content: row.summary }))), []),
     optional("check-ins", strategyRepository.recentCheckins(scope, 8), []),
     optional("published posts", strategyRepository.publishedPosts(scope, new Date(now.getTime() - FOLLOW_UP_WINDOW_MS)), []),
   ]);
   const labels = trendTopicLabels(trendRows);
-  const trends = personalTrends(trendRows, now, 5).map(({ topic, count, previousCount, label }) => ({ topic, display: labels.get(topic), count, previousCount, label }));
-  return generateIdeas({ strategy: context.strategy, trends, stories: stories.map(toStory), checkins, published, now, timeZone: context.timeZone });
+  const less = context.lessAbout;
+  const trends = personalTrends(trendRows, now, 5).filter(trend => !less.has(trend.topic.trim().toLowerCase()))
+    .map(({ topic, count, previousCount, label }) => ({ topic, display: labels.get(topic), count, previousCount, label }));
+  // A story only about topics they asked for less of is not a post idea.
+  const wanted = stories.map(toStory).filter(story => !story.matchedKeywords.length || story.matchedKeywords.some(keyword => !less.has(keyword.trim().toLowerCase())));
+  return generateIdeas({ strategy: context.strategy, trends, stories: wanted, checkins, published, now, timeZone: context.timeZone });
 }
 
 const strategyResponse = (context: StrategyContext): StrategyResponse => ({
@@ -70,10 +101,10 @@ export async function getStrategy(scope: TenantScope): Promise<StrategyResponse>
 /** Throws StrategyConflictError (from the repository) when `revision` is stale. */
 export async function saveStrategy(scope: TenantScope, revision: number, strategy: ContentStrategy): Promise<StrategyResponse> {
   const saved = await strategyRepository.saveStrategy(scope, strategy, revision);
-  const profile = await storage.getUserProfile(scope);
+  const [profile, lessAbout] = await Promise.all([storage.getUserProfile(scope), lessAboutTopics(scope)]);
   return {
     saved: Boolean(saved.strategy), revision: saved.revision, updatedAt: saved.updatedAt.toISOString(), strategy: saved.strategy,
-    suggested: suggestStrategy(profile), timezone: safeTimeZone(profile?.timezone),
+    suggested: suggestWithout(profile, lessAbout), timezone: safeTimeZone(profile?.timezone),
   };
 }
 

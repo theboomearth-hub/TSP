@@ -629,7 +629,7 @@ describe("UX26/27 + COLOR11 actualApp (owned loopback, strict mocked APIs)", () 
         case "content":
           await browserExpect(panel.getByRole("textbox", { name: "Voice & focus", exact: true })).toHaveValue(LONG_FOCUS);
           await panel.getByRole("textbox", { name: "Voice & focus", exact: true }).fill(`${LONG_FOCUS} Local edit.`);
-          await browserExpect(panel.getByRole("region", { name: "Optional editorial voice" })).toBeVisible();
+          await browserExpect(panel.getByRole("region", { name: "Writing samples", exact: true })).toBeVisible();
           action = panel.getByTestId("button-save-content-preferences"); break;
         case "publishing":
           await browserExpect(panel.getByLabel("Preferred time")).toHaveValue("18:45");
@@ -640,7 +640,7 @@ describe("UX26/27 + COLOR11 actualApp (owned loopback, strict mocked APIs)", () 
           action = panel.getByTestId("button-disconnect-linkedin");
           await browserExpect(action).toBeEnabled(); break;
         case "notifications":
-          await browserExpect(panel.getByLabel("Digest timezone (IANA name)")).toHaveValue("Asia/Kolkata");
+          await browserExpect(panel.getByRole("combobox", { name: /^Digest timezone/ })).toContainText("Asia/Kolkata");
           await panel.getByLabel("Daily digest time", { exact: true }).fill("10:00");
           action = panel.getByTestId("button-save-notifications"); break;
         case "billing":
@@ -908,7 +908,7 @@ describe("UX26/27 + COLOR11 actualApp (owned loopback, strict mocked APIs)", () 
       Object.assign(saved, { content: remoteText, updatedAt: remoteRevision, publishApprovedAt: null }); return { body: saved };
     });
     await page.getByTestId("button-save-edit").click();
-    await browserExpect(page.getByRole("dialog", { name: "Edit Draft", exact: true })).toHaveCount(0);
+    await browserExpect(page.getByRole("dialog", { name: "Edit draft", exact: true })).toHaveCount(0);
     const savedToast = page.locator('li[data-state="open"]').filter({ hasText: "Draft updated" });
     await browserExpect(savedToast).toBeVisible();
     // A visible notification must not intercept the persistent navigation.
@@ -945,31 +945,34 @@ describe("UX26/27 + COLOR11 actualApp (owned loopback, strict mocked APIs)", () 
     await browserExpect(dialog.getByTestId("schedule-exact-text")).toHaveText(localText);
     await browserExpect(dialog.getByLabel("Time (Asia/Kolkata)", { exact: true })).toHaveValue("18:45");
     const consent = dialog.getByRole("checkbox", { name: "I confirm this exact text, destinations and timezone.", exact: true });
-    // Accessible names normalize the zero-destination label's whitespace.
     const submit = dialog.getByRole("button", { name: /^Schedule(?: [1-9]\d*)? platforms?$/ });
-    await browserExpect(submit).toHaveAccessibleName("Schedule platforms");
+    // "Require review" no longer needs a separate approval step: the draft's saved
+    // destination is selectable at once, and the final confirmation records the review.
+    await browserExpect(dialog.getByRole("button", { name: /approve publishing/i })).toHaveCount(0);
+    await browserExpect(dialog).toContainText("Confirming also records your review of this exact text, so there's nothing else to approve.");
+    await browserExpect(dialog.getByRole("checkbox", { name: "LinkedIn", exact: true })).toBeChecked();
+    await browserExpect(submit).toHaveAccessibleName("Schedule 1 platform");
     await browserExpect(consent).not.toBeChecked();
     await browserExpect(submit).toBeDisabled();
     expect(api.count("POST", "/api/drafts/saved-exact/approve-publishing")).toBe(0);
     expect(api.count("POST", "/api/drafts/saved-exact/schedule")).toBe(0);
-    api.plan("POST", "/api/drafts/saved-exact/approve-publishing", { content: localText, updatedAt: finalRevision }, () => {
-      Object.assign(saved, { publishApprovedAt: "2026-10-01T10:00:00.000Z", publishApprovedBy: "a" }); return { body: saved };
-    });
-    await dialog.getByRole("button", { name: "I reviewed this exact draft — approve publishing", exact: true }).click();
-    await browserExpect(dialog.getByRole("checkbox", { name: "LinkedIn", exact: true })).toBeChecked();
-    await browserExpect(submit).toHaveAccessibleName("Schedule 1 platform");
     await dialog.getByLabel("Date", { exact: true }).fill("2026-10-04");
     await consent.check();
     await browserExpect(submit).toBeEnabled();
     // Consent is bound to the full text/destination/timezone/time tuple. A time
-    // edit must revoke it even though approval of the saved draft remains valid.
+    // edit must revoke it, and nothing is approved or scheduled before submit.
     await dialog.getByLabel("Time (Asia/Kolkata)", { exact: true }).fill("19:15");
     await browserExpect(consent).not.toBeChecked();
     await browserExpect(submit).toBeDisabled();
+    expect(api.count("POST", "/api/drafts/saved-exact/approve-publishing")).toBe(0);
     expect(api.count("POST", "/api/drafts/saved-exact/schedule")).toBe(0);
     await consent.check();
     await browserExpect(dialog.getByRole("region", { name: "Confirm scheduled publication", exact: true })).toContainText("2026-10-04 at 19:15 (Asia/Kolkata)");
     await expectReachableAction(submit);
+    // The one submit approves exactly the confirmed saved revision, then schedules it (strict order).
+    api.plan("POST", "/api/drafts/saved-exact/approve-publishing", { content: localText, updatedAt: finalRevision }, () => {
+      Object.assign(saved, { publishApprovedAt: "2026-10-01T10:00:00.000Z", publishApprovedBy: "a" }); return { body: saved };
+    });
     api.plan("POST", "/api/drafts/saved-exact/schedule", { publishAt: "2026-10-04T13:45:00.000Z", platforms: ["linkedin"],
       consent: { expectedContent: localText, expectedUpdatedAt: finalRevision, expectedSchedule: null } }, () => {
       Object.assign(saved, { publishStatus: "scheduled", scheduledAt: "2026-10-04T13:45:00.000Z" });

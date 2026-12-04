@@ -27,3 +27,11 @@ it("uses exact fifteen-minute backlog threshold and detects missing workers", ()
   expect(incidentSignals(input)).toContainEqual(expect.objectContaining({ signal: "workers:inbox", active: true }));
   expect(incidentSignals(input)).toContainEqual(expect.objectContaining({ signal: "queue:age:inbox", active: true }));
 });
+it("opens a critical incident while AI writing is failing and clears it when healthy", () => {
+  const failing = snapshot();
+  failing.ai = { status: "failing", configured: true, lastConfigurationFailureAt: "2026-12-04T10:00:00.000Z", lastSuccessAt: null };
+  expect(incidentSignals(failing)).toContainEqual(expect.objectContaining({ signal: "ai:configuration", active: true, severity: "critical" }));
+  const healthy = snapshot();
+  healthy.ai = { status: "ok", configured: true, lastConfigurationFailureAt: null, lastSuccessAt: null };
+  expect(incidentSignals(healthy)).toContainEqual(expect.objectContaining({ signal: "ai:configuration", active: false }));
+});

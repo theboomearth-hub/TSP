@@ -18,12 +18,12 @@ export function FinalCTA() {
         <div className="flex flex-wrap justify-center gap-3 pt-3">
           {isSignedIn ? (
             <Button asChild size="lg" className="h-12 px-6" data-testid="link-final-cta-dashboard">
-              <Link href="/dashboard">Go to Dashboard</Link>
+              <Link href="/dashboard">Open your workspace</Link>
             </Button>
           ) : (
             <>
               <Button asChild size="lg" className="h-12 bg-white px-6 text-foreground hover:bg-white/90" data-testid="link-final-cta-signup">
-                <Link href="/sign-up">Build my LinkedIn presence</Link>
+                <Link href="/sign-up">Start free</Link>
               </Button>
               <Button asChild size="lg" variant="outline" className="h-12 border-white/20 bg-white/5 px-6 text-white hover:bg-white/10 hover:text-white">
                 <Link href="/contact">Talk to us</Link>

@@ -511,7 +511,7 @@ describe("publication persistence and migration", () => {
     expect(await storage.finishPublicationResolution(a, candidate.url, token, { status: "failed", error: `<script>secret</script> https://user:password@internal.test ${"x".repeat(1000)}` })).toBe(true);
     const [failed] = await resolutions();
     expect(failed).toMatchObject({ status: "failed", lastAttemptAt: oldTime, claimToken: null, leaseUntil: null, sourceId: null });
-    expect(failed.error).toBe("Could not connect this publication. Check its URL and try again.");
+    expect(failed.error).toBe("Could not connect this publication. We'll try again on the next refresh.");
     const replacement = await claim();
     expect(replacement).not.toBe(token);
     expect((await resolutions())[0].lastAttemptAt.getTime()).toBeGreaterThan(oldTime.getTime());

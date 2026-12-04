@@ -25,11 +25,26 @@ export function usePublishSchedule() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const scheduleDraft = async (draftId: string, publishAt: Date, consent: PublishingConsent, platforms?: string[]): Promise<ScheduleResult | null> => {
+  /**
+   * `approve`: the confirmed revision, when "Require review" is on. Its approval is recorded right
+   * before the schedule (one confirmation, not separate approval steps); a changed draft is refused.
+   */
+  const scheduleDraft = async (draftId: string, publishAt: Date, consent: PublishingConsent, platforms?: string[], approve?: { content: string; updatedAt: string }): Promise<ScheduleResult | null> => {
     setIsLoading(true);
     setError(null);
     
     try {
+      if (approve) {
+        const approval = await fetch(`/api/drafts/${encodeURIComponent(draftId)}/approve-publishing`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(approve),
+        });
+        if (!approval.ok) {
+          const data = await approval.json().catch(() => ({}));
+          throw new Error(data.message || 'This draft changed. Review the current text and confirm again.');
+        }
+      }
       const response = await fetch(`/api/drafts/${encodeURIComponent(draftId)}/schedule`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

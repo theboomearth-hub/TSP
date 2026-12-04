@@ -34,6 +34,14 @@ import {
 import type { PersonalTrend } from "@shared/article-quality";
 import { trackInbox } from "@/lib/inbox-analytics";
 
+/** Empty states that don't repeat the folder's banner (user testing). */
+const FOLDER_EMPTY: Record<StoryFolder, { title: string; body: string }> = {
+  inbox: { title: "Nothing here", body: "New stories appear after the next refresh." },
+  shortlist: { title: "Your Shortlist is empty", body: "Star a story to keep it here for later." },
+  snoozed: { title: "Nothing snoozed", body: "Snooze a story to bring it back at a better time." },
+  dismissed: { title: "Nothing marked not relevant", body: "Stories you hide from For you show up here, so you can bring them back." },
+};
+
 const FOLDER_TITLES: Record<StoryFolder, { title: string; note: string }> = {
   inbox: { title: "For you", note: "" },
   shortlist: { title: "Shortlist", note: "Stories you saved to write about. Move one back to For you when you want it in your feed." },
@@ -59,8 +67,14 @@ type SnoozeTarget = { id: string; until: Date | null };
 
 function velocityLabel(trend: PersonalTrend) {
   if (trend.velocityPercent === null) return "New this week";
-  if (trend.velocityPercent === 0) return "Same as last week";
-  return `${trend.velocityPercent > 0 ? "+" : "−"}${Math.abs(trend.velocityPercent)}% vs last week`;
+  if (Math.round(trend.velocityPercent) === 0) return "Same as last week";
+  // Whole percentages (user testing: "+143.75%").
+  return `${trend.velocityPercent > 0 ? "+" : "−"}${Math.round(Math.abs(trend.velocityPercent))}% vs last week`;
+}
+
+/** Topics are stored lower-cased ("content marketing"); show them as names, keeping acronyms. */
+function topicName(topic: string): string {
+  return topic.split(" ").map((word, index) => word && word === word.toLowerCase() && (index === 0 || word.length > 3) ? word[0].toUpperCase() + word.slice(1) : word).join(" ");
 }
 
 /** Gmail-style Inbox: story folders with a reading pane, and your own posts in Drafts / Scheduled / Posted / Outbox. */
@@ -252,7 +266,7 @@ function StoryFolderView({ folder, tab, label }: Readonly<{ folder: StoryFolder;
     } finally { busy.current = false; }
   }, [rows, status, listKey, toast, snoozedFolder, list.data]);
 
-  const draft = useCallback((row: InboxRow) => { open(row); composer.openForStory(sourceOf(row), true); }, [open, composer]);
+  const draft = useCallback((row: InboxRow) => { open(row); composer.openForStory(sourceOf(row), true, { write: true }); }, [open, composer]);
   const shortlistTarget: InboxStatus = status === "saved" ? "active" : "saved";
 
   // Deferred until the row renders; yields if focus has meanwhile moved out of the list (e.g. into the composer).
@@ -305,7 +319,7 @@ function StoryFolderView({ folder, tab, label }: Readonly<{ folder: StoryFolder;
     <main className="flex h-full min-h-0" aria-label={FOLDER_TITLES[folder].title}>
       <section aria-label={`${FOLDER_TITLES[folder].title} list`} data-inbox-list className={cn("min-h-0 min-w-0 flex-col", split && "border-r lg:flex lg:w-[min(46%,36rem)] lg:shrink-0", readingOpen ? "hidden" : "flex w-full")}>
         <div className="flex h-12 shrink-0 items-center gap-1 border-b px-2" aria-label="List actions">
-          {!showSignals && <span className="flex h-10 w-10 items-center justify-center">
+          {!showSignals && rows.length > 0 && <span className="flex h-10 w-10 items-center justify-center">
             <Checkbox aria-label="Select all" checked={allChecked ? true : checkedIds.length ? "indeterminate" : false} disabled={!rows.length}
               onCheckedChange={value => setChecked(value === true ? new Set(rows.map(row => row.id)) : new Set())} />
           </span>}
@@ -339,7 +353,10 @@ function StoryFolderView({ folder, tab, label }: Readonly<{ folder: StoryFolder;
               {entry.id === "stories" && newCount > 0 && <span className="rounded-full bg-primary px-1.5 text-[11px] font-semibold text-primary-foreground">{newCount} new</span>}
             </button>)}
           </div>
-        ) : <p className="shrink-0 border-b px-4 py-2.5 text-xs text-muted-foreground">{FOLDER_TITLES[folder].note}</p>}
+        ) : <div className="shrink-0 border-b px-4 py-2.5">
+          <h2 className="text-sm font-semibold">{FOLDER_TITLES[folder].title}</h2>
+          <p className="text-xs text-muted-foreground">{FOLDER_TITLES[folder].note}</p>
+        </div>}
         {offerTuning && <div role="region" aria-label="Tune your feed" className="flex shrink-0 items-center gap-2 border-b bg-primary/5 py-2 pl-4 pr-2 text-sm" data-testid="banner-tune-feed">
           <p className="min-w-0 flex-1">Tune your feed in 30 seconds. Rate a few stories and we’ll show more of what fits.</p>
           <Button size="sm" onClick={() => setTuning(true)} data-testid="button-start-tuning">Start</Button>
@@ -352,9 +369,8 @@ function StoryFolderView({ folder, tab, label }: Readonly<{ folder: StoryFolder;
                 const isSelected = trend.topic === selectedSignal?.topic;
                 return <li key={trend.topic} className={cn("border-b", isSelected && "bg-primary/5 shadow-[inset_3px_0_0_hsl(var(--primary))]")}>
                   <button type="button" className="block w-full px-4 py-3 text-left hover:bg-muted/60" aria-current={isSelected ? "true" : undefined} onClick={() => { setSelectedTopic(trend.topic); setReadingOpen(true); }} data-testid={`row-signal-${trend.topic}`}>
-                    <span className="flex items-baseline gap-2"><span className="flex-1 truncate text-sm text-muted-foreground">Your sources</span><span className="text-xs text-muted-foreground">7 days</span></span>
-                    <span className="block truncate text-sm font-semibold">{trend.topic}</span>
-                    <span className="block truncate text-xs text-muted-foreground">{trend.count} articles · {velocityLabel(trend)} · {trend.sourceCount} known sources</span>
+                    <span className="block truncate text-sm font-semibold">{topicName(trend.topic)}</span>
+                    <span className="block truncate text-xs text-muted-foreground">{trend.count} stories this week from {trend.sourceCount} {trend.sourceCount === 1 ? "source" : "sources"} · {velocityLabel(trend)}</span>
                   </button>
                 </li>;
               })}</ul> : <EmptyList title="No signals yet" body="Signals appear when at least two newly discovered articles share a topic this week." />)
@@ -398,8 +414,8 @@ function StoryFolderView({ folder, tab, label }: Readonly<{ folder: StoryFolder;
                 </li>;
               })}</ul>
             : <EmptyList
-                title={folder === "inbox" && !query && !label ? "You’re all caught up" : "Nothing here"}
-                body={folder === "inbox" && !query && !label ? "Find new stories from your sources, or write about any topic: Compose finds related stories for you." : query || label ? "Try another search or label." : FOLDER_TITLES[folder].note}
+                title={folder === "inbox" && !query && !label ? "You’re all caught up" : query || label ? "Nothing here" : FOLDER_EMPTY[folder].title}
+                body={folder === "inbox" && !query && !label ? "Find new stories from your sources, or write about any topic: Compose finds related stories for you." : query || label ? "Try another search or label." : FOLDER_EMPTY[folder].body}
                 actions={folder === "inbox" && !query && !label ? <>
                   <Button onClick={() => void refresh.startRefresh()} disabled={refreshing}>{refreshing ? "Finding stories…" : "Find new stories"}</Button>
                   <Button variant="outline" onClick={() => composer.openBlank()}>Write from your idea</Button>
@@ -482,6 +498,8 @@ function EmptyPane() {
   </div>;
 }
 
+interface StoryDetail { summary: string | null; keyFacts: string[]; basis: "article" | "excerpt" | "unreadable" }
+
 interface PaneSnooze { until: Date | null; menuOpen: boolean; onMenuOpenChange: (open: boolean) => void; onSnooze: (until: Date) => void; onUnsnooze: () => void }
 
 function StoryPane({ row, status, split, compose, onBack, onDraft, onShortlist, onDismiss, onRestore, read, onMarkUnread, snooze }: Readonly<{
@@ -490,6 +508,13 @@ function StoryPane({ row, status, split, compose, onBack, onDraft, onShortlist, 
 }>) {
   const why = relevanceSummary(row);
   const keywords = row.matchedKeywords ?? [];
+  // The article's own opening and figures (user testing: the page showed only a headline).
+  const detail = useQuery<StoryDetail>({
+    queryKey: ["story-detail", row.id],
+    queryFn: async ({ signal }) => (await apiRequest("GET", `/api/inbox/${encodeURIComponent(row.id)}/detail`, undefined, { signal })).json(),
+    staleTime: 10 * 60_000, retry: false,
+  });
+  const summary = row.summary?.trim() || detail.data?.summary || null;
   return <>
     <div className="flex h-12 shrink-0 items-center gap-1 border-b px-2" aria-label="Story actions">
       <Button variant="ghost" size="icon" className={cn(split && "lg:hidden")} aria-label="Back to list" onClick={onBack}><ArrowLeft className="h-4 w-4" aria-hidden="true" /></Button>
@@ -519,12 +544,20 @@ function StoryPane({ row, status, split, compose, onBack, onDraft, onShortlist, 
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold" aria-hidden="true">{initials(row.source)}</span>
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm"><span className="font-semibold">{row.source}</span><span className="text-xs text-muted-foreground">{articleDateLabel(row)}</span></p>
-          {row.summary?.trim() && <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground/90">{row.summary}</p>}
+          {summary && <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground/90" data-testid={`text-summary-${row.id}`}>{summary}</p>}
+          {!summary && detail.isLoading && <p role="status" className="mt-2 text-sm text-muted-foreground">Reading the article…</p>}
+          {!summary && !detail.isLoading && <p className="mt-2 text-sm text-muted-foreground">We couldn't read this article here (it may be paywalled or blocked). Open the original to read it.</p>}
         </div>
       </div>
+      {(detail.data?.keyFacts.length ?? 0) > 0 && <section className="mt-4" aria-label="Key facts" data-testid={`key-facts-${row.id}`}>
+        <h3 className="text-sm font-semibold">Key facts</h3>
+        <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-foreground/90">{detail.data!.keyFacts.map(fact => <li key={fact}>{fact}</li>)}</ul>
+        <p className="mt-1 text-xs text-muted-foreground">Quoted from the article{detail.data!.basis === "excerpt" ? "'s feed summary" : ""}. Check them in the original before you post.</p>
+      </section>}
       {why && <p className="mt-4 rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground"><span className="font-medium text-foreground">Why you’re seeing this:</span> {why}</p>}
       <div className="mt-5 flex flex-wrap gap-2">
-        {!compose && <Button onClick={onDraft} data-testid={`button-generate-${row.id}`}><Reply className="mr-2 h-4 w-4" aria-hidden="true" />Draft my take</Button>}
+        {/* Stays in place while a draft is open, so the row never shifts under the cursor (user testing). */}
+        <Button onClick={onDraft} variant={compose ? "secondary" : "default"} data-testid={`button-generate-${row.id}`}><Reply className="mr-2 h-4 w-4" aria-hidden="true" />{compose ? "Continue your draft" : "Draft my take"}</Button>
         {status !== "saved" && <Button variant="outline" onClick={onShortlist}><Star className="mr-2 h-4 w-4" aria-hidden="true" />Save to Shortlist</Button>}
         {status === "dismissed"
           ? <Button variant="outline" onClick={onRestore}><Inbox className="mr-2 h-4 w-4" aria-hidden="true" />Move to For you</Button>
@@ -535,6 +568,17 @@ function StoryPane({ row, status, split, compose, onBack, onDraft, onShortlist, 
   </>;
 }
 
+/** One example per story: the same article syndicated under two links showed twice (user testing). */
+function uniqueArticles<T extends { link: string; title: string }>(articles: readonly T[]): T[] {
+  const seen = new Set<string>();
+  return articles.filter(article => {
+    const key = article.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim() || article.link;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 function SignalPane({ trend, split, onBack, onStories, onDraft }: Readonly<{ trend: PersonalTrend; split: boolean; onBack: () => void; onStories: () => void; onDraft: () => void }>) {
   return <>
     <div className="flex h-12 shrink-0 items-center gap-1 border-b px-2">
@@ -542,7 +586,7 @@ function SignalPane({ trend, split, onBack, onStories, onDraft }: Readonly<{ tre
       <span className="ml-1 inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground"><TrendingUp className="h-4 w-4" aria-hidden="true" />Signal from your sources</span>
     </div>
     <article className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-7">
-      <h2 className="break-words text-xl font-semibold leading-snug">{trend.topic}</h2>
+      <h2 className="break-words text-xl font-semibold leading-snug">{topicName(trend.topic)}</h2>
       <p className="mt-1 text-sm text-muted-foreground">{velocityLabel(trend)}</p>
       <dl className="mt-4 grid grid-cols-3 gap-2 text-sm">
         {([["This week", trend.count], ["Previous week", trend.previousCount], ["Known sources", trend.sourceCount]] as const).map(([name, value]) =>
@@ -550,9 +594,9 @@ function SignalPane({ trend, split, onBack, onStories, onDraft }: Readonly<{ tre
       </dl>
       {trend.articles.length > 0 && <section className="mt-4" aria-label="Example articles">
         <h3 className="text-sm font-semibold">Example articles</h3>
-        <ul className="mt-1">{trend.articles.map(article => <li key={article.link}><a className="flex min-h-9 items-center break-words py-1 text-sm underline" href={article.link} target="_blank" rel="noopener noreferrer">{article.title}<span className="sr-only"> (opens in a new tab)</span></a></li>)}</ul>
+        <ul className="mt-1">{uniqueArticles(trend.articles).map(article => <li key={article.link}><a className="flex min-h-9 items-center break-words py-1 text-sm underline" href={article.link} target="_blank" rel="noopener noreferrer">{article.title}<span className="sr-only"> (opens in a new tab)</span></a></li>)}</ul>
       </section>}
-      <p className="mt-4 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">Counted from articles discovered for you in the last 7 days, compared with the previous 7 days{trend.coverage.partial ? " (partial coverage)" : ""}. This is not a LinkedIn trend or engagement measure.</p>
+      <p className="mt-4 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">More of your sources are writing about this than last week, so it may be a good moment to post about it. Counted from stories found for you{trend.coverage.partial ? " (some days are missing)" : ""}; a rise can also come from sources you added recently.</p>
       <div className="mt-5 flex flex-wrap gap-2">
         <Button onClick={onDraft}><Reply className="mr-2 h-4 w-4" aria-hidden="true" />Draft a post on this</Button>
         <Button variant="outline" onClick={onStories}>Show matching stories</Button>

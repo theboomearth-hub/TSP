@@ -353,7 +353,8 @@ describe("setting up manually", () => {
     await chip("Finish setup").click();
     await browserExpect(page.getByRole("heading", { name: "Your Discover is ready" })).toBeVisible();
     expect(sent("agent")).toEqual([]);
-    expect(completions).toEqual([{ focusDescription: focus, publications: [], keywords: [{ keyword: "Platform engineering", weight: 0.7 }], influencers: [], companies: [] }]);
+    // The news region setup searched with is saved too (user testing: Discover stayed on English (US)).
+    expect(completions).toEqual([{ focusDescription: focus, publications: [], keywords: [{ keyword: "Platform engineering", weight: 0.7 }], influencers: [], companies: [], searchEdition: expect.any(String) }]);
   });
 });
 
@@ -412,7 +413,7 @@ describe("finishing", () => {
       focusDescription: focus, publications: ["Cloud Weekly", "SRE Digest"],
       publicationCandidates: [{ name: "Cloud Weekly", url: "https://cloudweekly.invalid/" }],
       keywords: [{ keyword: "Incident response", weight: 0.9 }, { keyword: "Chaos engineering", weight: 0.6 }],
-      influencers: ["Ana Rao"], companies: ["Acme Cloud"],
+      influencers: ["Ana Rao"], companies: ["Acme Cloud"], searchEdition: expect.any(String),
     });
     await browserExpect(pundit()).toContainText("All set.");
     const story = page.getByRole("region", { name: "Discover preview" }).getByRole("link", { name: "Outage lessons from 2026" });

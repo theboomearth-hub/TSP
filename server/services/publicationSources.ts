@@ -3,6 +3,7 @@ import type { PublicationResolution, UserProfile } from "@shared/schema";
 import { storage, type TenantScope } from "../storage.js";
 import { CrawlError, crawlErrorMessage, mapCrawlSettled } from "./crawlerFetch.js";
 import { discoverFeed } from "./feedDiscovery.js";
+import { safePublicationFailure } from "./publicationFailures.js";
 
 type PublicationProfile = Pick<UserProfile, "publications" | "publicationCandidates">;
 
@@ -48,20 +49,22 @@ export async function resolvePublicationSources(scope: TenantScope, profile: Pub
       if (!token) return;
       let discovered: Awaited<ReturnType<typeof discoverFeed>> | undefined;
       let failure: string | undefined;
+      let reason: string | undefined;
       try {
         signal.throwIfAborted();
         // Abort cooperatively and await started discovery work/cleanup. A race
         // here could return while discovery was still crawling in the background.
         discovered = await discoverFeed(candidate.url, signal);
         signal.throwIfAborted();
-        if ("error" in discovered) failure = crawlErrorMessage(new Error(discovered.error));
+        if ("error" in discovered) { failure = crawlErrorMessage(new Error(discovered.error)); reason = discovered.code; }
       } catch (error) {
         failure = crawlErrorMessage(error);
+        reason = error instanceof CrawlError ? error.code : undefined;
       }
       // Keep persistence OUTSIDE the discovery catch: a database failure is not
       // a crawler failure, and must propagate after all workers have settled.
       if (failure) {
-        await storage.finishPublicationResolution(scope, candidate.url, token, { status: "failed", error: failure });
+        await storage.finishPublicationResolution(scope, candidate.url, token, { status: "failed", error: failure, reason });
         return failure;
       }
       if (discovered && "feedUrl" in discovered) {
@@ -84,13 +87,15 @@ const messages: Record<PublicationSourceStatus["status"], string> = {
   "needs-url": "Add this publication's website or feed URL in Preferences.",
   pending: "This publication will be checked on a Discover refresh.",
   checking: "Checking this publication's website or feed.",
-  failed: "Could not connect this publication. Check its URL and try again.",
+  failed: "Could not connect this publication. We'll try again on the next refresh.",
   connected: "This publication is connected to an active source.",
   paused: "This publication's source is paused. Resume it in Manage Sources.",
   removed: "This publication's source was removed. Add it manually to reconnect.",
 };
 
 function statusMessage(status: PublicationSourceStatus["status"], row: PublicationResolution | undefined): string {
+  // The stored reason is fixed public text chosen from the failure category (storage.publicationError).
+  if (status === "failed" && row?.error) return safePublicationFailure(row.error);
   if (status === "removed" && !row?.resolvedFeedUrl) {
     return "This source was removed before reconnect tracking was available. Add it in Manage Sources; this publication status cannot be restored automatically.";
   }

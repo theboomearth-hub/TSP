@@ -571,6 +571,10 @@ function VariantTourProvider({ children, scope, enabled, phase = "workspace", va
 
   const activeStep = steps[stepIndex];
   const targets = ready && config.lookaheadSteps.includes(stepIndex) ? steps[stepIndex + 1].targets : activeStep.targets;
+  const phaseStart = phase === "setup" ? 0 : FIRST_WORKSPACE_STEP;
+  const phaseEnd = phase === "setup" ? FIRST_WORKSPACE_STEP : steps.length;
+  const shownStep = Math.min(Math.max(stepIndex - phaseStart + 1, 1), phaseEnd - phaseStart);
+  const shownTotal = Math.max(phaseEnd - phaseStart, 1);
   const { anchor, bounds, target } = useTourTarget(isOpen, targets);
   const titleId = useId();
   const descriptionId = useId();
@@ -595,8 +599,8 @@ function VariantTourProvider({ children, scope, enabled, phase = "workspace", va
       </Popover.Portal>
       <Popover.Portal container={container}>
       {minimized ? <Button className="fixed right-4 top-4 z-[70] shadow-xl" onClick={() => setMinimized(false)}
-        aria-label={`Show guide, step ${stepIndex + 1} of ${steps.length}`}>
-        <Sparkles aria-hidden="true" className="h-4 w-4" />Show guide ({stepIndex + 1}/{steps.length})
+        aria-label={`Show guide, step ${shownStep} of ${shownTotal}`}>
+        <Sparkles aria-hidden="true" className="h-4 w-4" />Show guide ({shownStep}/{shownTotal})
       </Button> : <Popover.Content
         key={stepIndex}
         data-testid="dialog-app-tour"
@@ -642,14 +646,16 @@ function VariantTourProvider({ children, scope, enabled, phase = "workspace", va
         {phase === "setup" && stepIndex === FIRST_WORKSPACE_STEP - 1 && !ready && <p className="mt-3 text-sm text-muted-foreground">Finish setup to open your workspace. If you select Next now, the tour continues there after setup is saved.</p>}
         <div className="my-4 space-y-2" aria-label="Tour progress">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Step {stepIndex + 1} of {steps.length}</span>
-            <span>{Math.round(((stepIndex + 1) / steps.length) * 100)}% complete</span>
+            {/* Count only this phase's steps: the workspace tour began at "Step 4 of 8" (user testing). */}
+            <span>Step {shownStep} of {shownTotal}</span>
+            <span>{Math.round((shownStep / shownTotal) * 100)}% complete</span>
           </div>
-          <div className="h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={1} aria-valuemax={steps.length} aria-valuenow={stepIndex + 1} aria-label="Tour progress">
-            <div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${((stepIndex + 1) / steps.length) * 100}%` }} />
+          <div className="h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={1} aria-valuemax={shownTotal} aria-valuenow={shownStep} aria-label="Tour progress">
+            <div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${(shownStep / shownTotal) * 100}%` }} />
           </div>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        {/* Pinned to the card's bottom so Next is never scrolled out of view in a short window. */}
+        <div className="sticky -bottom-4 -mx-4 -mb-4 flex flex-wrap items-center justify-between gap-2 rounded-b-xl border-t bg-card px-4 py-3">
           <Button variant="ghost" onClick={() => dismiss()} data-testid="button-app-tour-skip">Skip tour</Button>
           <div className="flex flex-wrap justify-end gap-2">
             {!onStepPage && phase !== "setup" && <Button size="sm" onClick={() => setLocation(expectedPath)}>Return to this step</Button>}

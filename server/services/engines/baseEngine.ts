@@ -2,6 +2,7 @@ import { validateUrlSync } from "../urlValidator.js";
 import { resolvePublicationSources } from "../publicationSources.js";
 import { CrawlError, crawlErrorMessage, fetchPublicText, mapCrawlSettled } from "../crawlerFetch.js";
 import { fetchArticlesForQuery, isGoogleNewsArticleUrl, resolveGoogleNewsArticleUrl } from "../keywordSearch.js";
+import { siteSearchQuery } from "../knownFeeds.js";
 import { fetchBingArticlesForQuery } from "../bingNewsSearch.js";
 import { prefetchPooledBodies, queryArticlePool, registerPublications } from "../articlePool.js";
 import { noteDiscoveredSites, noteWatchTerms } from "../indexDiscovery.js";
@@ -12,6 +13,8 @@ import { scoreArticleRelevance } from "../articleRelevance.js";
 import { isMutedSource, mutedSourceKeys, type FeedPreferences } from "../feedbackWeights";
 import { inboxFeedbackRepository } from "../../repositories/inboxFeedback";
 import { freshnessMultiplier, type ArticleQuality, type PersonalTrend } from "@shared/article-quality";
+import { cleanHeadline, storyKey } from "@shared/story-key";
+import { isPaidSyndication, isPersonalBlog, isTabloid, looksLikePressRelease } from "@shared/source-quality";
 import { publicationDate } from "../articleDates";
 import { summarizeArticle } from "../articleSummary";
 import { diversityFeatures, sourceOrigin } from "../inboxDiversity";
@@ -42,7 +45,26 @@ const INDEX_PREFETCH_LIMIT = 10;
 const INDEX_PREFETCH_BUDGET_MS = 15000;
 // With this many index candidates the search engines are not asked at all (0 disables).
 const INDEX_ONLY_THRESHOLD = Number(process.env.INDEX_ONLY_THRESHOLD ?? "40");
+// An index candidate counts as strong at this score (one exact topic match at the default weight
+// scores 0.41) unless its only evidence is a loose word match in the body.
+const STRONG_INDEX_SCORE = 0.3;
 type SearchReservation = { queries: string[]; searchEdition: string; profile: UserProfile };
+/** Press releases stay findable but never outrank reporting (they filled Top picks in user testing). */
+const PRESS_RELEASE_FACTOR = 0.3;
+const pressReleaseFactor = (article: { title: string; source: string; content?: string; link?: string; userSourceProvenance?: unknown }) =>
+  (looksLikePressRelease(article) ? PRESS_RELEASE_FACTOR : 1)
+  // A personal blog someone doesn't follow is one person's view, not reporting (user testing: note.com).
+  * (isPersonalBlog(article.link) && !article.userSourceProvenance ? PERSONAL_BLOG_FACTOR : 1);
+const PERSONAL_BLOG_FACTOR = 0.5;
+/**
+ * A story whose only link to the person is one topic's words scattered in the body (not the exact
+ * phrase, not the headline) is noise: that is how a celebrity story matched "Social Media
+ * Presence" in user testing. Stories from followed sources are kept regardless.
+ */
+export function onlyLooseMatch(article: { evidence?: Array<{ matchKind: string; field: string }> }): boolean {
+  const evidence = article.evidence ?? [];
+  return evidence.length === 1 && evidence[0].matchKind === "words" && evidence[0].field === "content";
+}
 
 export abstract class BaseIndustryEngine implements IIndustryEngine {
   abstract readonly config: EngineConfig;
@@ -87,7 +109,7 @@ export abstract class BaseIndustryEngine implements IIndustryEngine {
       return withCategories.filter((item) => item.link && validateUrlSync(item.link)).slice(0, 10);
   }
 
-  protected async fetchUserSources(scope: TenantScope): Promise<FetchedArticle[]> {
+  protected async fetchUserSources(scope: TenantScope, searchEdition = "en-US"): Promise<FetchedArticle[]> {
     // Oldest-first rotation keeps a large source list from starving later rows.
     const sources = (await storage.getUserSources(scope)).filter((s) => s.isActive)
       .sort((a, b) => new Date(a.lastFetchedAt ?? 0).getTime() - new Date(b.lastFetchedAt ?? 0).getTime())
@@ -104,9 +126,14 @@ export abstract class BaseIndustryEngine implements IIndustryEngine {
         let errorMessage: string | null = null;
         try {
           const config = { name: source.name, url: source.feedUrl, category: "user-source" };
-          const items = source.sourceType === "webpage"
-            ? await this.fetchWebpage(config, controller.signal)
-            : await this.fetchFeed(config, controller.signal);
+          // A publisher that blocks automated readers is followed through a search of its site;
+          // that search resolves each result to the publisher's own article link.
+          const siteQuery = siteSearchQuery(source.feedUrl);
+          const items = siteQuery
+            ? (await fetchArticlesForQuery(`${siteQuery} when:7d`, 8, searchEdition, controller.signal)).map(item => ({ ...item, source: source.name }))
+            : source.sourceType === "webpage"
+              ? await this.fetchWebpage(config, controller.signal)
+              : await this.fetchFeed(config, controller.signal);
           articles.push(...items.map((item): FetchedArticle => ({
             ...item,
             userSourceProvenance: { kind: "active-user-source", sourceId: source.id },
@@ -223,7 +250,7 @@ export abstract class BaseIndustryEngine implements IIndustryEngine {
     const learned = keywordAdjustments && Object.keys(keywordAdjustments).length ? { keywordAdjustments } : undefined;
     for (const article of articles) {
       const relevance = learned ? scoreArticleRelevance(article, userProfile, learned) : scoreArticleRelevance(article, userProfile);
-      scored.push({ ...article, ...relevance, rankingScore: relevance.relevanceScore * freshnessMultiplier(article.publicationDate?.publishedAt, now) });
+      scored.push({ ...article, ...relevance, rankingScore: relevance.relevanceScore * freshnessMultiplier(article.publicationDate?.publishedAt, now) * pressReleaseFactor(article) });
       await yieldToEventLoop();
     }
 
@@ -260,7 +287,8 @@ export abstract class BaseIndustryEngine implements IIndustryEngine {
       const muted = mutedSourceKeys(learned);
       const existingSources = await storage.getUserSources(scope);
       // The shared index learns every feed anyone picks. Never a reason to fail a refresh.
-      await registerPublications(existingSources.filter(source => source.isActive)
+      // Site-search sources are searches, not feeds the shared crawler can poll.
+      await registerPublications(existingSources.filter(source => source.isActive && !siteSearchQuery(source.feedUrl))
         .map(source => ({ name: source.name, feedUrl: source.feedUrl, sourceType: source.sourceType })))
         .catch(error => console.warn(`[shared-index] could not register sources: ${error instanceof Error ? error.message : "unknown error"}`));
       discoveryWarnings = await resolvePublicationSources(scope, userProfile);
@@ -270,10 +298,17 @@ export abstract class BaseIndustryEngine implements IIndustryEngine {
       // engines are not asked at all. Its failure never decides a refresh.
       const indexArticles = await queryArticlePool(userProfile, { days: INDEX_WINDOW_DAYS, limit: INDEX_CANDIDATE_LIMIT })
         .catch(() => { console.warn("[shared-index] candidates unavailable for this refresh"); return [] as FetchedArticle[]; });
-      const searchSkipped = INDEX_ONLY_THRESHOLD > 0 && indexArticles.length >= INDEX_ONLY_THRESHOLD;
-      console.log(`[shared-index] ${indexArticles.length} candidates for ${scope.userId}${searchSkipped ? " (search engines skipped)" : ""}`);
+      // Only strong index matches may stand in for live search: in user testing, plenty of weak
+      // index matches for generic topics kept live search (the one that found the person's real
+      // niche news) from ever running.
+      const strongIndex = INDEX_ONLY_THRESHOLD > 0 && indexArticles.length >= INDEX_ONLY_THRESHOLD
+        ? (await this.scoreArticles(indexArticles, userProfile, Date.now(), learned.keywordAdjustments))
+          .filter(article => article.relevanceScore >= STRONG_INDEX_SCORE && !onlyLooseMatch(article)).length
+        : 0;
+      const searchSkipped = INDEX_ONLY_THRESHOLD > 0 && strongIndex >= INDEX_ONLY_THRESHOLD;
+      console.log(`[shared-index] ${indexArticles.length} candidates (${strongIndex} strong) for ${scope.userId}${searchSkipped ? " (search engines skipped)" : ""}`);
       const [sourceOutcome, searchOutcome] = await Promise.allSettled([
-        this.fetchUserSources(scope),
+        this.fetchUserSources(scope, reservation.searchEdition),
         searchSkipped ? Promise.resolve([] as FetchedArticle[]) : this.fetchKeywordSearchArticles(reservation),
       ]);
       const stageWarnings: string[] = [];
@@ -310,16 +345,25 @@ export abstract class BaseIndustryEngine implements IIndustryEngine {
         .filter(article => !isVideoPageUrl(article.link)).sort((a, b) =>
         Number(b.inputKind === "page_body") - Number(a.inputKind === "page_body") || b.content.length - a.content.length ||
         (JSON.stringify(a) < JSON.stringify(b) ? -1 : JSON.stringify(a) > JSON.stringify(b) ? 1 : 0));
+      // One copy per story: the same press release syndicated to many sites is one story. Paid-PR
+      // syndication and tabloid outlets are left out unless the person follows that source.
+      const seenStories = new Set<string>();
+      const followed = new Set(userSourceArticles.map(article => article.link));
       for (const article of fetched) {
         const canonical = canonicalHttpUrl(article.link);
         if (!canonical || seen.has(canonical) || isMutedSource(article.source, muted)) continue;
+        if (!followed.has(article.link) && (isPaidSyndication(article.link) || isTabloid(article.link))) continue;
+        const story = storyKey(article.title, article.source, article.link);
+        if (story && seenStories.has(story)) continue;
         seen.add(canonical);
+        if (story) seenStories.add(story);
         articles.push(article);
         if (articles.length >= INBOX_CANDIDATE_LIMIT) break;
       }
 
       const evaluatedAt = Date.now();
-      const scoredArticles = await this.scoreArticles(articles, userProfile, evaluatedAt, learned.keywordAdjustments);
+      const scoredArticles = (await this.scoreArticles(articles, userProfile, evaluatedAt, learned.keywordAdjustments))
+        .filter(article => followed.has(article.link) || !onlyLooseMatch(article));
       // Pass the bounded RANKED pool, not its top ten: historical matches must
       // not consume quota or hide fresh candidates further down the ranking.
       const result = await storage.commitInboxRefresh(scope, operationId, autoRefresh, begin.snapshot,
@@ -332,12 +376,12 @@ export abstract class BaseIndustryEngine implements IIndustryEngine {
             diversity: diversityFeatures(article.title, article.sourceOrigin === undefined ? sourceOrigin(article.link) : article.sourceOrigin, article.matchedKeywords, article.content),
             summary: extracted.provenance };
           return ({
-            headline: article.title,
+            headline: cleanHeadline(article.title, article.source, article.link),
             source: article.source,
             articleUrl: article.link,
             summary: extracted.summary,
             publishedAt: date.publishedAt ? new Date(date.publishedAt) : null,
-            rankingScore: String(article.relevanceScore * qualityMetadata.freshness.multiplier),
+            rankingScore: String(article.relevanceScore * qualityMetadata.freshness.multiplier * pressReleaseFactor(article)),
             qualityMetadata,
             matchedKeywords: article.matchedKeywords,
             relevanceScore: String(article.relevanceScore),

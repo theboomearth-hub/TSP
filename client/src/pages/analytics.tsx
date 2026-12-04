@@ -344,7 +344,7 @@ function PlatformRow({
             <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${needsAttention ? "bg-destructive" : connected ? "bg-success" : "bg-muted-foreground/40"}`} />
           </div>
           <p className="break-words text-sm text-muted-foreground">{statusKnown ? description : "Connection status unavailable"}</p>
-          <p className="text-xs text-muted-foreground">{publishingCapability(testId)?.maxMedia ? `Media: up to ${publishingCapability(testId)!.maxMedia} attachments; type and size limits checked before delivery.` : "Text-only publishing; attachments are not supported."} {publishingCapability(testId)?.receipt === "unavailable" ? "Delivery receipt unavailable; acceptance is not verified publication." : "Live publication requires a provider post ID."}</p>
+          <p className="text-xs text-muted-foreground">{publishingCapability(testId)?.maxMedia ? `Media: up to ${publishingCapability(testId)!.maxMedia} ${publishingCapability(testId)!.maxMedia === 1 ? "attachment" : "attachments"}; type and size are checked before posting.` : "Text-only publishing; attachments are not supported."} {publishingCapability(testId)?.receipt === "unavailable" ? "This platform doesn't confirm delivery." : "Each post is confirmed by the platform."}</p>
         </div>
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
           <Button variant="ghost" size="icon" onClick={onGuide} aria-label={`${label} guide`} title={`${label} guide`}>
@@ -616,7 +616,7 @@ export default function AnalyticsPage({ embedded = false }: SettingsPageProps = 
       icon: FaLinkedin,
       connected: Boolean(linkedinStatus?.connected),
       needsAttention: needsAttention(linkedinStatus),
-      description: summary?.connected.linkedin && summary.linkedin?.account ? `${summary.linkedin.account.name} (${summary.linkedin.account.handle})` : "OAuth connection for direct publishing",
+      description: summary?.connected.linkedin && summary.linkedin?.account ? `Connected as ${summary.linkedin.account.name}` : "Connect to post to your LinkedIn profile",
       onConnect: handleLinkedInConnect,
       onDisconnect: () => disconnectMutation.mutate("linkedin"),
       onSync: () => syncMutation.mutate("linkedin"),
