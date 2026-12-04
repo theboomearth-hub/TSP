@@ -46,8 +46,8 @@ export function SetupCanvas({ className, view, count, canFinish, focusReady, isP
           </div>
           <DiscoverPreview preview={preview} onWritePost={finished.onWritePost} />
           <div className="flex flex-col gap-3 sm:flex-row">
-            <Button type="button" onClick={finished.onOpenDiscover}>Open Discover</Button>
-            <Button type="button" variant="outline" onClick={finished.onOpenDashboard}>Go to dashboard</Button>
+            <Button type="button" size="lg" className="h-12 rounded-full px-6 text-base" onClick={finished.onOpenDiscover}>Open Discover</Button>
+            <Button type="button" size="lg" variant="outline" className="h-12 rounded-full px-6 text-base" onClick={finished.onOpenDashboard}>Go to dashboard</Button>
           </div>
         </div>
       </section>
@@ -69,7 +69,7 @@ export function SetupCanvas({ className, view, count, canFinish, focusReady, isP
             {view !== "empty" && <p className="mt-1 text-sm text-muted-foreground">{count} selected · Keep what fits and remove anything that does not.</p>}
           </div>
           <div className="flex flex-col items-end gap-1">
-            <Button type="button" onClick={onFinish} disabled={!canFinish || isPending} data-testid="button-complete-onboarding"
+            <Button type="button" size="lg" className="h-11 rounded-full px-6" onClick={onFinish} disabled={!canFinish || isPending} data-testid="button-complete-onboarding"
               aria-label="Finish setup" aria-describedby={focusReady && !canFinish ? "finish-setup-hint" : undefined}>
               {isPending ? "Saving…" : "Start my workspace"}
             </Button>
@@ -81,8 +81,8 @@ export function SetupCanvas({ className, view, count, canFinish, focusReady, isP
         {view === "empty" ? (
           <div className="space-y-3">
             {PLACEHOLDERS.map(({ icon: Icon, title, text }) => (
-              <div key={title} className="flex items-center gap-4 rounded-xl border border-dashed bg-card p-5">
-                <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground"><Icon className="h-5 w-5" /></span>
+              <div key={title} className="flex items-center gap-4 rounded-card border border-dashed bg-card p-5">
+                <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-card bg-primary/5 text-primary"><Icon className="h-5 w-5" /></span>
                 <div className="flex min-w-0 items-center gap-1">
                   <p className="font-medium">{title}</p>
                   <InfoTooltip label={title}>{text}</InfoTooltip>

@@ -1,15 +1,16 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { browserSearchEdition } from "@/lib/onboarding-suggestions";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { OnboardingWorkspace } from "@/components/onboarding/onboarding-workspace";
-import { QuickSetup } from "@/components/onboarding/quick-setup";
+import { QuickSetup, type FirstStories } from "@/components/onboarding/quick-setup";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { useInboxRefreshJob } from "@/hooks/use-inbox-refresh-job";
+import { isRefreshJobRunning, useInboxRefreshJob, type RefreshJobState } from "@/hooks/use-inbox-refresh-job";
 import type { OnboardingData } from "@/lib/onboarding-choices";
 import { track } from "@/lib/analytics-consent";
 import { useAppTourReporter } from "@/components/app-tour";
+import { forgetPendingFocus } from "@/lib/pending-focus";
 
 interface User {
   id: string;
@@ -20,8 +21,20 @@ interface User {
   country?: string;
 }
 
+/** Longest Pundit keeps the new user on setup while the first refresh looks for stories. */
+const FIRST_STORIES_WAIT_MS = 20_000;
+
+/** The first refresh, as setup shows it. Only real counts from the refresh job. */
+function firstStoriesOf(refresh: RefreshJobState, searching: boolean): FirstStories {
+  const { articlesProcessed: checked, articlesCreated: found } = refresh.progress;
+  if (!searching) return { status: "none", checked: 0, found: 0 };
+  if (found > 0) return { status: "found", checked, found };
+  if (isRefreshJobRunning(refresh)) return { status: "searching", checked, found };
+  return { status: refresh.status === "completed" ? "none" : "failed", checked, found };
+}
+
 interface OnboardingPageProps {
-  /** Setup was saved: keep showing its result instead of switching to the app at once. */
+  /** Setup was saved: keep showing it (the first stories, or the step-by-step result) instead of switching to the app at once. */
   onSetupSaved?: () => void;
   /** The user moved on from the result: show the app. */
   onSetupDone?: () => void;
@@ -35,35 +48,81 @@ export default function OnboardingPage({ onSetupSaved, onSetupDone }: Readonly<O
   const [saved, setSaved] = useState<OnboardingData | null>(null);
   // Pundit sets everything up from one answer; "choose myself" opens the step-by-step workspace.
   const [flow, setFlow] = useState<"quick" | "manual">("quick");
-  const { startRefresh } = useInboxRefreshJob();
+  const refresh = useInboxRefreshJob();
+  // Quick setup saved: whether its first refresh started, and whether part of it came from the user's words.
+  const [quickSaved, setQuickSaved] = useState<{ searching: boolean; degraded: boolean } | null>(null);
 
   const { data: user } = useQuery<User>({
     queryKey: ["/api/me"],
   });
+  const { data: profile } = useQuery<{ onboardingStatus?: string | null }>({
+    queryKey: ["/api/profile"],
+  });
+  const setupDone = profile?.onboardingStatus === "completed";
+  // A sentence typed on the home page only starts setup; once setup is done it has no use.
+  useEffect(() => { if (setupDone) forgetPendingFocus(); }, [setupDone]);
 
-  /** After either flow saves: show the finished view and fill Discover while it is read. */
+  /** After either flow saves: setup is done everywhere, and Discover starts filling. Returns whether it did. */
   const finishSetup = (data: OnboardingData) => {
     // The rest of the app sees setup as done right away (leaving by the logo or Back never
-    // brings the question back); the result stays on screen until the user moves on.
-    onSetupSaved?.();
-    queryClient.setQueryData<Record<string, unknown>>(["/api/profile"], profile => profile ? { ...profile, onboardingStatus: "completed" } : profile);
+    // brings the question back).
+    queryClient.setQueryData<Record<string, unknown>>(["/api/profile"], current => current ? { ...current, onboardingStatus: "completed" } : current);
     queryClient.invalidateQueries({ queryKey: ["/api/profile"] });
     // Quick setup may have set the industry. Pages opened next reload it; refetching now
-    // would restart this screen's headline preview.
+    // would restart the step-by-step result's headline preview.
     queryClient.invalidateQueries({ queryKey: ["/api/me"], refetchType: "none" });
-    setSaved(data);
     reportTour?.("setup-saved");
     track("onboarding_complete", { flow });
-    // The refresh runs server-side; Discover shows its progress. Nothing to search: skip.
-    if (data.keywords.length || data.publications.length || data.influencers.length || data.companies.length) void startRefresh();
+    // The refresh runs server-side; the workspace shows its progress. Nothing to search: skip.
+    const searching = Boolean(data.keywords.length || data.publications.length || data.influencers.length || data.companies.length);
+    if (searching) void refresh.startRefresh();
+    return searching;
   };
+
+  /** Quick setup saved: it stays on screen while the first refresh finds stories, then the workspace opens. */
+  const quickSetupSaved = (data: OnboardingData, degraded: boolean) => {
+    onSetupSaved?.();
+    const searching = finishSetup(data);
+    setQuickSaved({ searching, degraded });
+  };
+  const firstStories = quickSaved ? firstStoriesOf(refresh, quickSaved.searching) : null;
+
+  const opened = useRef(false);
+  const openWorkspace = (stories: FirstStories | null = firstStories) => {
+    if (opened.current) return;
+    opened.current = true;
+    const found = stories?.status === "found" ? stories.found : 0;
+    toast({
+      title: "Your feed is set up",
+      description: quickSaved?.degraded ? "Some picks came straight from your words. Change them anytime in Settings."
+        : found ? `${found === 1 ? "Your first story is" : `${found} new stories are`} waiting for you.`
+          : stories?.status === "searching" ? "Pundit is still finding your first stories."
+            : "New stories will appear as the news comes in.",
+    });
+    leave();
+  };
+  // The workspace opens as soon as the first stories are in, the refresh ends, or after a short wait.
+  const storiesStatus = firstStories?.status;
+  const openRef = useRef(openWorkspace);
+  openRef.current = openWorkspace;
+  useEffect(() => {
+    if (!storiesStatus) return;
+    if (storiesStatus !== "searching") { openRef.current(); return; }
+    const timer = setTimeout(() => openRef.current(), FIRST_STORIES_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [storiesStatus]);
 
   const completeOnboardingMutation = useMutation({
     mutationFn: async (data: OnboardingData) => {
       // Save the news region setup searched with; Discover used to fall back to English (US).
       return await apiRequest("POST", "/api/profile/complete-onboarding", { ...data, searchEdition: browserSearchEdition(user?.country) });
     },
-    onSuccess: (_response, data) => finishSetup(data),
+    onSuccess: (_response, data) => {
+      // The step-by-step flow keeps its result on screen until the user moves on.
+      onSetupSaved?.();
+      finishSetup(data);
+      setSaved(data);
+    },
     onError: () => {
       toast({
         title: "Something went wrong",
@@ -86,9 +145,11 @@ export default function OnboardingPage({ onSetupSaved, onSetupDone }: Readonly<O
         firstName={user?.firstName}
         userIndustry={user?.industry}
         userCountry={user?.country}
-        completed={saved}
-        onSaved={finishSetup}
-        onLeave={leave}
+        // Wait for the account and setup state, so a home-page sentence starts setup once, with them.
+        resume={Boolean(user) && profile !== undefined && !setupDone}
+        onSaved={quickSetupSaved}
+        firstStories={firstStories}
+        onOpenWorkspace={() => openWorkspace()}
         onManual={() => setFlow("manual")}
       />
     );

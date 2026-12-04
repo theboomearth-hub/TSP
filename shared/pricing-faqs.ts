@@ -1,15 +1,14 @@
 /**
  * Pricing questions answered without live prices, which load per request. Shown on /pricing and
  * marked up as an FAQ, so search and AI answers about pricing can be correct before the plan
- * catalogue loads. Keep in step with the pricing page and the billing policies.
+ * catalogue loads. Keep in step with the pricing page and the billing policies. At most four:
+ * the real objections people raise before paying.
  */
 export const PRICING_FAQS = [
-  { question: "Is there a free plan?", answer: "Yes. You can start free with no card required. Free plan allowances reset at midnight UTC." },
-  { question: "What does the paid plan add?", answer: "Pro adds the complete creation and publishing workflow. The features in each plan are listed on the plan cards on this page." },
-  { question: "Which currency are prices in?", answer: "Paid plans are billed in US dollars. Current prices, billing periods and any yearly saving are shown on the plan cards." },
-  { question: "Can I cancel any time?", answer: "One-time purchases do not renew automatically. Where recurring checkout is available, you can request cancellation from Billing; access follows the confirmed subscription status and paid period." },
-  { question: "How are payments handled?", answer: "Payments are processed securely by Razorpay. TheSocialPundit never stores your payment details, and paid access begins only after a successful checkout." },
-  { question: "Can I get a refund?", answer: "Refund eligibility and the process are explained in the refund policy." },
+  { question: "What does Pro add over Free?", answer: "Free lets you find stories and write drafts, with no card needed. Pro adds posting and scheduling to LinkedIn. The plan cards on this page list everything each plan includes." },
+  { question: "Can I cancel any time?", answer: "Yes, from Billing. Pro stays on until the end of the period you paid for, and one-time purchases never renew. Refunds are covered by the refund policy." },
+  { question: "Will my posts sound like AI?", answer: "Drafts use the tone you choose, and can learn your voice from your own writing samples if you add them. Each draft takes a position on a real story, names its source and doesn't claim experiences you haven't had. You edit every draft before it goes anywhere." },
+  { question: "Is my LinkedIn account safe?", answer: "We post through LinkedIn's official connection. No browser extension, scraping or automatic engagement on LinkedIn, and nothing posts without your approval." },
 ] as const;
 
 export function pricingFaqJsonLd() {

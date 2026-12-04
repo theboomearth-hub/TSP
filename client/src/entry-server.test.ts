@@ -13,7 +13,7 @@ describe("request-time pricing renderer", () => {
     const html = await render("/pricing", { plans: [plan] });
     expect(html).toContain("$73.11");
     expect(html).toContain("Current allowance");
-    expect(html).toContain("One-time access; no automatic renewal");
+    expect(html).toContain("Pay once. No automatic renewal.");
     expect(html).not.toContain("Loading current plans");
     expect(html.match(/<h1[\s>]/g)).toHaveLength(1);
   });

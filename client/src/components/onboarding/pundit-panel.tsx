@@ -20,7 +20,7 @@ interface PunditPanelProps {
 
 function StatusIcon({ state }: { state: ProgressItem["state"] }) {
   if (state === "done") return <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-success text-success-foreground"><Check className="h-3 w-3" strokeWidth={3} /></span>;
-  if (state === "running") return <span aria-hidden="true" className="h-5 w-5 shrink-0 animate-spin rounded-full border-[2.5px] border-primary border-t-secondary" />;
+  if (state === "running") return <span aria-hidden="true" className="h-5 w-5 shrink-0 animate-spin rounded-full motion-reduce:animate-none border-[2.5px] border-primary border-t-secondary" />;
   if (state === "error") return <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-destructive text-xs font-bold text-destructive-foreground">!</span>;
   return <span aria-hidden="true" className="h-5 w-5 shrink-0 rounded-full border-2 border-input" />;
 }
@@ -67,7 +67,7 @@ export function PunditPanel({ className, messages, thinking, progress, log }: Re
             if (message.from === "user") {
               return (
                 <li key={message.id} className="flex flex-col items-end gap-1">
-                  <p className="max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-4 py-2.5 text-sm text-primary-foreground [overflow-wrap:anywhere]">{message.text}</p>
+                  <p className="max-w-[85%] rounded-card bg-primary px-4 py-2.5 text-sm text-primary-foreground [overflow-wrap:anywhere]">{message.text}</p>
                   {message.about && <span className="text-xs text-muted-foreground">About {message.about}</span>}
                 </li>
               );
@@ -79,7 +79,7 @@ export function PunditPanel({ className, messages, thinking, progress, log }: Re
                   {"chips" in message && message.chips && message.chips.length > 0 && (
                     <div className="flex flex-wrap gap-2">
                       {message.chips.map(chip => (
-                        <Button key={chip.label} type="button" size="sm" variant={chip.primary ? "default" : "outline"} disabled={chip.disabled}
+                        <Button key={chip.label} type="button" size="sm" variant={chip.primary ? "default" : "outline"} disabled={chip.disabled} className="rounded-full px-4"
                           data-app-tour={chip.label === "Build my setup" || chip.label === "Set up manually" ? "setup-build" : undefined}
                           onClick={chip.onClick}>{chip.label}</Button>
                       ))}
@@ -91,7 +91,7 @@ export function PunditPanel({ className, messages, thinking, progress, log }: Re
           })}
           {thinking && (
             <li className="flex items-center gap-3 text-sm text-muted-foreground" role="status">
-              <span className="animate-pulse">{thinking}</span>
+              <span>{thinking}</span>
             </li>
           )}
         </ol>

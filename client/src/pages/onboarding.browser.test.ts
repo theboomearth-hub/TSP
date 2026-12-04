@@ -27,6 +27,14 @@ let completions: Body[];
 let saves: Body[];
 let savesFail: boolean;
 let refreshes: Body[];
+// The first refresh: whether it is admitted, and what its job reports when polled.
+let refreshAdmission: number;
+let refreshJob: object;
+const refreshFound = { status: "completed", progress: { articlesProcessed: 12, articlesMatched: 4, articlesCreated: 3, success: true } };
+const refreshChecking = { status: "active", progress: { articlesProcessed: 12, articlesMatched: 0, articlesCreated: 0 } };
+// What /api/profile says about setup, and accounts finished by the email link.
+let profileStatus: string;
+let registrations: Body[];
 
 const focus = "I build reliable cloud infrastructure.";
 const understanding = { role: "Platform engineer", industry: "Cloud infrastructure", focusAreas: ["Site reliability", "Kubernetes"], region: "India", audience: "Engineering leaders", question: null };
@@ -81,20 +89,33 @@ beforeAll(async () => {
     define: { "import.meta.env.DEV": "false", "import.meta.env.PROD": "false", "import.meta.env.BASE_URL": '"/"' },
     alias: { "@": path.join(root, "client/src"), "@shared": path.join(root, "shared") },
     stdin: { resolveDir: root, loader: "tsx", contents: `
-      import { StrictMode } from "react";
+      import { StrictMode, useState } from "react";
       import { createRoot } from "react-dom/client";
       import { QueryClientProvider } from "@tanstack/react-query";
       import { useLocation } from "wouter";
       import { queryClient } from "@/lib/queryClient";
+      import { rememberPendingFocus } from "@/lib/pending-focus";
       import OnboardingPage from "@/pages/onboarding";
+      import CompleteRegistrationPage from "@/pages/complete-registration";
       import { Toaster } from "@/components/ui/toaster";
       import { AppTourProvider } from "@/components/app-tour";
+      // What the home page does with its "What do you do?" box, for tests to call.
+      Object.assign(window, { rememberPendingFocus });
+      // In the app the gate has already loaded the account and setup state before setup mounts.
+      const loaded = (window as any).__accountLoaded;
+      if (loaded) { queryClient.setQueryData(["/api/me"], loaded.me); queryClient.setQueryData(["/api/profile"], loaded.profile); }
       function Fixture() {
         const [location] = useLocation();
+        // Like the app's gate when __setupAtDashboard is set: setup shows on /dashboard until it is done.
+        const [setupOpen, setSetupOpen] = useState(true);
+        const setup = <OnboardingPage onSetupDone={() => setSetupOpen(false)} />;
         const onboarding = window.location.search.includes("tour=1")
-          ? <AppTourProvider scope="fixture-user:workspace" phase="setup" enabled><OnboardingPage /></AppTourProvider>
-          : <OnboardingPage />;
-        return <>{location === "/onboarding" ? onboarding : <h1>Dashboard fixture</h1>}<Toaster /></>;
+          ? <AppTourProvider scope="fixture-user:workspace" phase="setup" enabled>{setup}</AppTourProvider>
+          : setup;
+        const atSetup = location === "/onboarding" || (location === "/dashboard" && (window as any).__setupAtDashboard && setupOpen);
+        const screen = location === "/complete-registration" ? <CompleteRegistrationPage existingName="Fixture User" />
+          : atSetup ? onboarding : <h1>Dashboard fixture</h1>;
+        return <>{screen}<Toaster /></>;
       }
       createRoot(document.getElementById("root")!).render(<StrictMode><QueryClientProvider client={queryClient}><Fixture /></QueryClientProvider></StrictMode>);
     ` },
@@ -123,8 +144,9 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  errors = []; completions = []; calls = []; refreshes = []; saves = []; savesFail = false;
-  completionStatus = 200; handlers = { ...defaults };
+  errors = []; completions = []; calls = []; refreshes = []; saves = []; savesFail = false; registrations = [];
+  refreshAdmission = 202; refreshJob = refreshFound;
+  completionStatus = 200; handlers = { ...defaults }; profileStatus = "not-started";
   context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   await context.route("**/*", async (route) => {
     const url = new URL(route.request().url());
@@ -132,6 +154,11 @@ beforeEach(async () => {
     if (!url.pathname.startsWith("/api/")) { await route.continue(); return; }
     const reply = (data: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(data) }).catch(() => undefined);
     if (url.pathname === "/api/me") return reply({ id: "fixture-user", industry: "technology-saas", country: "India" });
+    if (url.pathname === "/api/profile") return reply({ onboardingStatus: profileStatus });
+    if (url.pathname === "/api/complete-registration") {
+      registrations.push(route.request().postDataJSON());
+      return reply({ registrationCompleted: true });
+    }
     const path = url.pathname.replace("/api/onboarding/", "") as Path;
     if (path in defaults) {
       const body = route.request().postDataJSON() as Body;
@@ -146,9 +173,9 @@ beforeEach(async () => {
     }
     if (url.pathname === "/api/inbox/refresh") {
       refreshes.push(route.request().postDataJSON());
-      return reply({ jobId: "refresh-job", status: "queued" }, 202);
+      return refreshAdmission === 202 ? reply({ jobId: "refresh-job", status: "queued" }, 202) : reply({ message: "Refresh unavailable" }, refreshAdmission);
     }
-    if (url.pathname === "/api/inbox/refresh/refresh-job") return reply({ status: "active", progress: { articlesProcessed: 0, articlesMatched: 0, articlesCreated: 0 } });
+    if (url.pathname === "/api/inbox/refresh/refresh-job") return reply(refreshJob);
     if (url.pathname === "/api/search/news/save") {
       saves.push(route.request().postDataJSON());
       return savesFail ? reply({ message: "Couldn't save" }, 500) : reply({ id: "saved-story", status: "saved", articleUrl: "https://news.google.com/rss/articles/outage-saved" }, 201);
@@ -429,43 +456,51 @@ describe("finishing", () => {
 const message = () => page.getByRole("textbox", { name: "Message Pundit" });
 const setMeUp = () => page.getByRole("button", { name: "Set me up", exact: true });
 const progressList = () => page.getByRole("list", { name: "Pundit's progress" });
+const working = () => page.getByRole("region", { name: "Pundit is setting you up" });
+const question = () => page.getByRole("heading", { level: 1, name: "What do you do?", exact: true });
+const workspace = () => page.getByRole("heading", { name: "Dashboard fixture" });
+const step = (index: number) => progressList().getByRole("listitem").nth(index);
+/** Holds quick setup's response until release(), to look at the screen while Pundit works. */
+async function holdQuickSetup() {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await context.route("**/api/onboarding/quick-setup", async route => {
+    calls.push({ path: "quick-setup", body: route.request().postDataJSON() });
+    await held;
+    await route.fulfill({ status: 200, contentType: "text/event-stream", body: quickStream() }).catch(() => undefined);
+  });
+  return () => release();
+}
 
-describe("one-click setup", () => {
-  it("sets everything up from one answer: no review step and no Finish button", async () => {
+// Each run waits for the first refresh poll (1.5 s) before the workspace opens.
+describe("one-click setup", { timeout: 15_000 }, () => {
+  it("sets everything up from one answer and opens the workspace: no review step and no result screen", async () => {
     await page.goto(`${origin}/onboarding`);
-    await browserExpect(page.getByRole("heading", { name: "What do you do, and who do you want to reach?" })).toBeVisible();
+    await browserExpect(question()).toBeVisible();
     await message().fill(`  ${focus}  `);
     await setMeUp().click();
-    await browserExpect(page.getByRole("heading", { name: "Your feed is ready" })).toBeVisible();
+    await browserExpect(workspace()).toBeVisible();
+    await browserExpect(page).toHaveURL(`${origin}/dashboard`);
+    await browserExpect(page.getByText("Your feed is set up", { exact: true })).toBeVisible();
+    await browserExpect(page.getByText("3 new stories are waiting for you.", { exact: true })).toBeVisible();
     expect(sent("quick-setup")).toEqual([{ focusDescription: focus, industry: "technology-saas", searchEdition: "en-IN" }]);
     // The server saved it; the browser never sends a separate completion.
     expect(completions).toEqual([]);
-    const setup = page.getByRole("region", { name: "Your setup" });
-    await browserExpect(setup.getByRole("list", { name: "Sources" })).toContainText("Cloud Weekly");
-    await browserExpect(setup.getByRole("list", { name: "Topics" })).toContainText("Incident response");
-    await browserExpect(setup.getByRole("list", { name: "People" })).toContainText("Ana Rao");
-    await browserExpect(setup.getByRole("list", { name: "Companies" })).toContainText("Acme Cloud");
-    await browserExpect(setup.getByRole("link", { name: "Change what I follow" })).toHaveAttribute("href", "/dashboard/settings?tab=content");
+    // Discover starts filling at once, so the first stories arrive in the workspace.
     await browserExpect.poll(() => refreshes.length).toBe(1);
     expect(sent("understand")).toEqual([]);
     expect(sent("agent")).toEqual([]);
   });
 
   it("shows what Pundit understood and found while it works", async () => {
-    let release!: () => void;
-    const held = new Promise<void>(resolve => { release = resolve; });
-    await context.route("**/api/onboarding/quick-setup", async route => {
-      calls.push({ path: "quick-setup", body: route.request().postDataJSON() });
-      await held;
-      await route.fulfill({ status: 200, contentType: "text/event-stream", body: quickStream() });
-    });
+    const release = await holdQuickSetup();
     await page.goto(`${origin}/onboarding`);
     await message().fill(focus);
     await message().press("Enter");
-    await browserExpect(page.getByRole("region", { name: "Pundit is setting you up" })).toContainText(focus);
-    await browserExpect(progressList()).toContainText("Read what you do");
+    await browserExpect(working()).toContainText(`Setting up from what you wrote: “${focus}”`);
+    await browserExpect(step(0)).toContainText("Understanding what you do, in progress");
     release();
-    await browserExpect(page.getByRole("heading", { name: "Your feed is ready" })).toBeVisible();
+    await browserExpect(workspace()).toBeVisible();
   });
 
   it("starts from an example without sending it, and needs a full sentence", async () => {
@@ -505,10 +540,10 @@ describe("one-click setup", () => {
     await page.goto(`${origin}/onboarding`);
     await message().fill(focus);
     await setMeUp().click();
-    const question = page.getByRole("region", { name: "Pundit's question" });
-    await browserExpect(question).toContainText("Which region do you mainly cover?");
-    await question.getByRole("button", { name: "India", exact: true }).click();
-    await browserExpect(page.getByRole("heading", { name: "Your feed is ready" })).toBeVisible();
+    const pundit = page.getByRole("region", { name: "Pundit's question" });
+    await browserExpect(pundit).toContainText("Which region do you mainly cover?");
+    await pundit.getByRole("button", { name: "India", exact: true }).click();
+    await browserExpect(workspace()).toBeVisible();
     expect(sent("quick-setup")[1]).toEqual({ focusDescription: focus, industry: "technology-saas", searchEdition: "en-IN",
       clarification: { question: "Which region do you mainly cover?", answer: "India" } });
 
@@ -516,7 +551,7 @@ describe("one-click setup", () => {
     await message().fill(focus);
     await setMeUp().click();
     await page.getByRole("button", { name: "Skip, just set me up", exact: true }).click();
-    await browserExpect(page.getByRole("heading", { name: "Your feed is ready" })).toBeVisible();
+    await browserExpect(workspace()).toBeVisible();
     expect(sent("quick-setup")[3]).toMatchObject({ skipQuestion: true });
   });
 
@@ -525,7 +560,8 @@ describe("one-click setup", () => {
     await page.goto(`${origin}/onboarding`);
     await message().fill(focus);
     await setMeUp().click();
-    await browserExpect(page.getByRole("region", { name: "Your setup" })).toContainText("some picks come straight from your description");
+    await browserExpect(workspace()).toBeVisible();
+    await browserExpect(page.getByRole("region", { name: /^Notifications/ })).toContainText("Some picks came straight from your words.");
   });
 
   it("offers Try again and the manual path when the setup can't be saved", async () => {
@@ -538,7 +574,7 @@ describe("one-click setup", () => {
     await setMeUp().click();
     await browserExpect(page.getByRole("alert")).toContainText("couldn't save them just now");
     await page.getByRole("button", { name: "Try again", exact: true }).click();
-    await browserExpect(page.getByRole("heading", { name: "Your feed is ready" })).toBeVisible();
+    await browserExpect(workspace()).toBeVisible();
     expect(refreshes).toHaveLength(1);
   });
 
@@ -558,28 +594,8 @@ describe("one-click setup", () => {
     await page.goto(`${origin}/onboarding`);
     await message().fill(focus);
     await setMeUp().click();
-    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await working().getByRole("button", { name: "Change", exact: true }).click();
     await browserExpect(message()).toHaveValue(focus);
-  });
-
-  it("drafts a post from the first story in one click", async () => {
-    await page.goto(`${origin}/onboarding`);
-    await message().fill(focus);
-    await setMeUp().click();
-    await page.getByRole("button", { name: "Draft a post from the first story", exact: true }).click();
-    await browserExpect(page).toHaveURL(`${origin}/dashboard/create`);
-    expect(saves).toHaveLength(1);
-    expect(await page.evaluate(() => window.history.state?.createFromUrl)).toBe("https://news.google.com/rss/articles/outage-saved");
-  });
-
-  it("still opens Create with the story's own link when saving it fails", async () => {
-    savesFail = true;
-    await page.goto(`${origin}/onboarding`);
-    await message().fill(focus);
-    await setMeUp().click();
-    await page.getByRole("button", { name: "Draft a post from the first story", exact: true }).click();
-    await browserExpect(page).toHaveURL(`${origin}/dashboard/create`);
-    expect(await page.evaluate(() => window.history.state?.createFromUrl)).toBe("https://news.google.com/rss/articles/outage");
   });
 
   it("closes the guide when Pundit saves the setup, instead of popping it up over the workspace later", async () => {
@@ -588,18 +604,182 @@ describe("one-click setup", () => {
     await browserExpect(tour).toContainText("Start by talking to Pundit");
     await message().fill(focus);
     await message().press("Enter");
-    await browserExpect(page.getByRole("heading", { name: "Your feed is ready" })).toBeVisible();
+    await browserExpect(workspace()).toBeVisible();
     await browserExpect(tour).toHaveCount(0);
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem("tsp-app-tour:v3:fixture-user:workspace")!))).toMatchObject({ step: 3, dismissed: true });
   });
 
   it("fits a 320 px phone without horizontal scroll", async () => {
     await page.setViewportSize({ width: 320, height: 700 });
+    const release = await holdQuickSetup();
     await page.goto(`${origin}/onboarding`);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await message().fill(focus);
     await setMeUp().click();
-    await browserExpect(page.getByRole("heading", { name: "Your feed is ready" })).toBeVisible();
+    await browserExpect(working()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    release();
+    await browserExpect(workspace()).toBeVisible();
+  });
+
+  it("ticks each step as its real event arrives, and opens the workspace once the first stories are in", async () => {
+    refreshJob = refreshChecking;
+    const release = await holdQuickSetup();
+    await page.goto(`${origin}/onboarding`);
+    await message().fill(focus);
+    await setMeUp().click();
+    // Before the server answers, only the first step is under way.
+    await browserExpect(step(0)).toContainText("Understanding what you do, in progress");
+    await browserExpect(step(1)).toContainText("Picking sources, waiting");
+    await browserExpect(step(3)).toContainText("Finding your first stories, waiting");
+    await browserExpect(progressList().locator('[aria-current="step"]')).toHaveCount(1);
+    release();
+    // Saved: the first three ticked from their results, the fourth follows the real refresh.
+    await browserExpect(step(0)).toContainText("Understanding what you do, done");
+    await browserExpect(step(0)).toContainText("Platform engineer · Cloud infrastructure · India · for Engineering leaders");
+    await browserExpect(step(1)).toContainText("Picking sources, done");
+    await browserExpect(step(1)).toContainText("2 sources: Cloud Weekly, SRE Digest");
+    await browserExpect(step(2)).toContainText("Choosing topics and people, done");
+    await browserExpect(step(2)).toContainText("Incident response · 2 people and companies");
+    await browserExpect(step(3)).toContainText("Finding your first stories, in progress");
+    await browserExpect(step(3)).toContainText("Checked 12 articles so far");
+    await browserExpect(working().getByRole("button", { name: "Change", exact: true })).toHaveCount(0);
+    await browserExpect(workspace()).toHaveCount(0);
+    refreshJob = refreshFound;
+    await browserExpect(workspace()).toBeVisible();
+    await browserExpect(page.getByText("3 new stories are waiting for you.", { exact: true })).toBeVisible();
+  });
+
+  it("never holds the workspace back: Open my workspace now, or 20 seconds at most", async () => {
+    refreshJob = refreshChecking;
+    await page.goto(`${origin}/onboarding`);
+    await message().fill(focus);
+    await setMeUp().click();
+    await browserExpect(step(3)).toContainText("Checked 12 articles so far");
+    await page.getByRole("button", { name: "Open my workspace now", exact: true }).click();
+    await browserExpect(workspace()).toBeVisible();
+    await browserExpect(page.getByText("Pundit is still finding your first stories.", { exact: true })).toBeVisible();
+
+    await page.clock.install();
+    await page.goto(`${origin}/onboarding`);
+    await message().fill(focus);
+    await setMeUp().click();
+    await browserExpect(step(3)).toContainText("Checked 12 articles so far");
+    // The count shows after the first poll, 1.5 s after the save: 17 s more is still inside the 20 s.
+    await page.clock.fastForward(17_000);
+    await browserExpect(workspace()).toHaveCount(0);
+    await browserExpect(step(3)).toContainText("Finding your first stories, in progress");
+    await page.clock.fastForward(2_000);
+    await browserExpect(workspace()).toBeVisible();
+  });
+
+  it("opens the workspace at once when there is nothing to wait for", async () => {
+    refreshAdmission = 503;
+    await page.goto(`${origin}/onboarding`);
+    await message().fill(focus);
+    await setMeUp().click();
+    await browserExpect(workspace()).toBeVisible();
+    await browserExpect(page.getByText("New stories will appear as the news comes in.", { exact: true })).toBeVisible();
+  });
+});
+
+// The visitor typed what they do in the home page's box, then signed up: setup starts from it.
+const sentence = "I write about cloud reliability for engineering leaders in India.";
+const KEY = "tsp:pending-focus";
+/** Does what the home page does with its box, from a neutral page of the fixture. */
+async function rememberSentence(text = sentence, ageMs = 0) {
+  await page.goto(`${origin}/home-fixture`);
+  expect(await page.evaluate(([focus, age]) => (window as any).rememberPendingFocus(focus, localStorage, Date.now() - age), [text, ageMs] as const)).toBe(true);
+}
+const stored = () => page.evaluate(key => localStorage.getItem(key), KEY);
+/** Mount setup with the account already loaded, as the app's gate does. */
+const accountLoaded = (onboardingStatus = "not-started") => page.addInitScript(loaded => { (window as any).__accountLoaded = loaded; },
+  { me: { id: "fixture-user", industry: "technology-saas", country: "India" }, profile: { onboardingStatus } });
+
+describe("setup from the home page's sentence", { timeout: 15_000 }, () => {
+  it("starts setup from it with one request and no second question, then opens the workspace", async () => {
+    refreshJob = refreshChecking;
+    await accountLoaded();
+    await rememberSentence();
+    const release = await holdQuickSetup();
+    await page.goto(`${origin}/onboarding`);
+    await browserExpect(working()).toContainText(`Setting up from what you wrote: “${sentence}”`);
+    await browserExpect(working().getByRole("button", { name: "Change", exact: true })).toBeVisible();
+    await browserExpect(question()).toHaveCount(0);
+    // Used once: a reload or another tab asks instead of starting again.
+    await browserExpect.poll(stored).toBeNull();
+    release();
+    // Saved and waiting for the first stories: still the same sentence on screen, even though the
+    // setup state was reloaded meanwhile (this fixture's profile still says setup isn't done).
+    await browserExpect(step(3)).toContainText("Checked 12 articles so far");
+    await browserExpect(working()).toContainText(`Setting up from what you wrote: “${sentence}”`);
+    refreshJob = refreshFound;
+    await browserExpect(workspace()).toBeVisible();
+    await browserExpect(page).toHaveURL(`${origin}/dashboard`);
+    // React's development double-mount (the fixture runs in StrictMode) still sends exactly one request.
+    expect(sent("quick-setup")).toEqual([{ focusDescription: sentence, industry: "technology-saas", searchEdition: "en-IN", skipQuestion: true }]);
+    await browserExpect.poll(() => refreshes.length).toBe(1);
+    expect(completions).toEqual([]);
+  });
+
+  it("asks as usual when nothing was saved, or what was saved is too old or too short", async () => {
+    await page.goto(`${origin}/onboarding`);
+    await browserExpect(question()).toBeVisible();
+    await browserExpect(message()).toHaveValue("");
+
+    await rememberSentence(sentence, 3 * 60 * 60_000);
+    await page.goto(`${origin}/onboarding`);
+    await browserExpect(question()).toBeVisible();
+    await browserExpect(message()).toHaveValue("");
+    await browserExpect.poll(stored).toBeNull();
+
+    await page.evaluate(key => localStorage.setItem(key, JSON.stringify({ focus: "SRE", at: Date.now() })), KEY);
+    await page.goto(`${origin}/onboarding`);
+    await browserExpect(question()).toBeVisible();
+    await page.waitForTimeout(300);
+    expect(sent("quick-setup")).toEqual([]);
+  });
+
+  it("drops the sentence without starting anything when setup is already done", async () => {
+    profileStatus = "completed";
+    await accountLoaded("completed");
+    await rememberSentence();
+    await page.goto(`${origin}/onboarding`);
+    await browserExpect.poll(stored).toBeNull();
+    await page.waitForTimeout(300);
+    expect(sent("quick-setup")).toEqual([]);
+    await browserExpect(working()).toHaveCount(0);
+  });
+
+  it("keeps the sentence editable when Pundit can't set up, and tries again or sends the edited one", async () => {
+    handlers["quick-setup"] = body => body.focusDescription === sentence
+      ? { raw: sse([{ type: "progress", step: null, message: "Reading what you do…" }, { type: "error", step: null, code: "ai_unavailable" }, { type: "done" }]) }
+      : { raw: quickStream() };
+    await rememberSentence();
+    await page.goto(`${origin}/onboarding`);
+    await browserExpect(page.getByRole("alert")).toContainText("Pundit stopped before finishing your setup.");
+    await browserExpect(working()).toContainText(sentence);
+    await page.getByRole("button", { name: "Try again", exact: true }).click();
+    await browserExpect.poll(() => sent("quick-setup").length).toBe(2);
+    expect(sent("quick-setup")[1]).toEqual({ focusDescription: sentence, industry: "technology-saas", searchEdition: "en-IN", skipQuestion: true });
+    await browserExpect(page.getByRole("alert")).toBeVisible();
+    await working().getByRole("button", { name: "Change", exact: true }).click();
+    await browserExpect(message()).toHaveValue(sentence);
+    await message().fill(focus);
+    await setMeUp().click();
+    await browserExpect(workspace()).toBeVisible();
+    expect(sent("quick-setup")[2]).toEqual({ focusDescription: focus, industry: "technology-saas", searchEdition: "en-IN" });
+  });
+
+  it("starts setup from it after an email sign-up, once the verification link has finished the account", async () => {
+    // The verification link opens /complete-registration (often in a new tab); the app's gate then shows setup on /dashboard.
+    await page.addInitScript(() => { (window as any).__setupAtDashboard = true; });
+    await rememberSentence();
+    await page.goto(`${origin}/complete-registration`);
+    await browserExpect(workspace()).toBeVisible();
+    await browserExpect(page).toHaveURL(`${origin}/dashboard`);
+    expect(registrations).toEqual([expect.objectContaining({ firstName: "Fixture", lastName: "User" })]);
+    expect(sent("quick-setup")).toEqual([{ focusDescription: sentence, industry: "technology-saas", searchEdition: "en-IN", skipQuestion: true }]);
+    expect(await stored()).toBeNull();
   });
 });

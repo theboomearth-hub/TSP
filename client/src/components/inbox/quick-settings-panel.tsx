@@ -61,6 +61,11 @@ export function QuickSettingsPanel() {
 
   const wide = useWideWindow();
   return <div className="space-y-5" data-testid="quick-settings">
+    {/* Was a card at the bottom of the folder menu; the full editor is in Settings → Content. */}
+    <Section title="Your focus">
+      <p className="line-clamp-3 text-sm text-muted-foreground" data-testid="text-quick-focus">{profile.data?.focusDescription?.trim() || "Tell us what you do and who you want to reach."}</p>
+      <Link href="/dashboard/settings?tab=content" className="inline-flex min-h-8 items-center text-sm font-medium underline underline-offset-2 hover:text-primary" data-testid="link-edit-focus">Edit focus</Link>
+    </Section>
     <Section title="Density">
       <Choices label="Density" value={density} onChange={value => storeDensity(value as InboxDensity)} options={[["comfortable", "Comfortable"], ["compact", "Compact"]]} />
     </Section>
@@ -89,10 +94,10 @@ export function QuickSettingsPanel() {
       {email.isError && <p role="alert" className="text-xs text-muted-foreground">Email settings could not be loaded.</p>}
     </Section>
     <Section title="Your feed">
-      <Button variant="outline" className="w-full" onClick={() => setTuning(true)} data-testid="button-tune-feed">Tune your feed (30 seconds)</Button>
+      <Button variant="outline" className="w-full rounded-full border-border" onClick={() => setTuning(true)} data-testid="button-tune-feed">Tune your feed (30 seconds)</Button>
       <LearnedList signedIn={signedIn} />
     </Section>
-    <Button asChild variant="outline" className="w-full"><Link href="/dashboard/settings">See all settings</Link></Button>
+    <Button asChild variant="outline" className="w-full rounded-full border-border"><Link href="/dashboard/settings">See all settings</Link></Button>
     <CalibrationDialog open={tuning} onOpenChange={setTuning} />
   </div>;
 }

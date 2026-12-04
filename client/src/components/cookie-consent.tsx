@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { PRESS } from "@/components/motion/tokens";
 import { COOKIE_SETTINGS_EVENT, readAnalyticsConsent, saveAnalyticsConsent, type AnalyticsConsent } from "@/lib/analytics-consent";
 
 /** Asks once for analytics consent; "Cookie settings" in the footers reopens it. */
@@ -30,22 +31,23 @@ export function CookieConsent() {
 
   if (!open) return null;
   const choose = (value: AnalyticsConsent) => { saveAnalyticsConsent(value); setOpen(false); };
+  // One short line beside two equal buttons, so on a phone it stays a thin bar (about 60px)
+  // and rejecting is exactly as easy as accepting.
   return (
     <section
       ref={banner}
       aria-label="Cookie consent"
-      className="fixed inset-x-0 bottom-0 z-[60] border-t bg-card px-4 pt-4 shadow-lg sm:px-6"
-      style={{ paddingBottom: "calc(1rem + env(safe-area-inset-bottom, 0px))" }}
+      className="fixed inset-x-0 bottom-0 z-[60] border-t bg-card pt-2"
+      style={{ paddingBottom: "calc(0.5rem + env(safe-area-inset-bottom, 0px))" }}
     >
-      <div className="mx-auto flex max-w-5xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-sm text-foreground">
-          We'd like to use analytics cookies to understand how TheSocialPundit is used and improve it.
-          Essential cookies that keep you signed in are always on.{" "}
-          <a href="/cookies" className="font-medium underline underline-offset-2">Cookie Policy</a>
+      <div className="mx-auto flex max-w-7xl items-center gap-2 px-4 sm:gap-3 sm:px-6 lg:px-8">
+        <p className="min-w-0 flex-1 text-[0.8125rem] leading-5 text-foreground">
+          Can we use analytics cookies to improve the site?{" "}
+          <a href="/cookies" className="whitespace-nowrap rounded-sm font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">Cookie policy</a>
         </p>
-        <div className="flex shrink-0 gap-2 [&_button]:min-h-11">
-          <Button type="button" onClick={() => choose("denied")}>Reject</Button>
-          <Button type="button" onClick={() => choose("granted")}>Accept analytics</Button>
+        <div className="flex shrink-0 gap-2">
+          <Button type="button" size="sm" variant="outline" className={`rounded-full px-3 ${PRESS}`} onClick={() => choose("denied")}>Reject</Button>
+          <Button type="button" size="sm" variant="outline" className={`rounded-full px-3 ${PRESS}`} onClick={() => choose("granted")}>Accept</Button>
         </div>
       </div>
     </section>

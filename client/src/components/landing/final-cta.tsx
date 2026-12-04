@@ -1,37 +1,54 @@
+import { useRef } from "react";
 import { Link } from "wouter";
+import { ArrowRight, Newspaper } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useIsSignedIn } from "@/lib/dev-auth";
-import { Reveal } from "@/components/motion/reveal";
-import { fadeUp } from "@/lib/motion";
+import { cn } from "@/lib/utils";
+import { FINAL_CTA, SIGN_UP_LABEL, WORKSPACE_LABEL } from "./landing-content";
+import { useReveal } from "@/components/motion/entrance";
+import { PRESS } from "@/components/motion/tokens";
+import { CARD, CONTAINER, CTA_PILL, H2, Photo, SECTION, SMALL } from "./landing-ui";
 
+/** A split panel on a soft tint: one line and one button, beside the morning photo. No dark band. */
 export function FinalCTA() {
   const isSignedIn = useIsSignedIn();
+  const panel = useRef<HTMLDivElement>(null);
+  useReveal(panel);
   return (
-    <section className="relative overflow-hidden bg-foreground py-20 text-background lg:py-28" data-testid="section-final-cta">
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_100%,hsl(var(--primary)/0.45),transparent_45%)]" aria-hidden="true" />
-      <Reveal variants={fadeUp} className="relative mx-auto max-w-4xl space-y-6 px-4 text-center sm:px-6 lg:px-8">
-        <p className="text-xs font-bold uppercase tracking-[0.2em] text-blue-300">Your next post starts here</p>
-        <h2 className="heading-section text-balance text-white">The next voice your industry remembers should be yours.</h2>
-        <p className="mx-auto max-w-2xl text-balance text-lg text-white/60">
-          Set up Pundit in about a minute. Get a feed built around your expertise and thoughtful LinkedIn posts you approve.
-        </p>
-        <div className="flex flex-wrap justify-center gap-3 pt-3">
-          {isSignedIn ? (
-            <Button asChild size="lg" className="h-12 px-6" data-testid="link-final-cta-dashboard">
-              <Link href="/dashboard">Open your workspace</Link>
-            </Button>
-          ) : (
-            <>
-              <Button asChild size="lg" className="h-12 bg-white px-6 text-foreground hover:bg-white/90" data-testid="link-final-cta-signup">
-                <Link href="/sign-up">Start free</Link>
+    <section id="final-cta" aria-labelledby="final-cta-title" className={cn(SECTION, "bg-background")} data-testid="section-final-cta">
+      <div className={CONTAINER}>
+        <div ref={panel} className="grid grid-cols-[minmax(0,1fr)] items-center gap-10 overflow-hidden rounded-card border border-primary/10 bg-primary/5 p-6 sm:p-10 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] md:gap-12 lg:px-16 lg:py-12">
+          <div className="flex flex-col items-center text-center md:items-start md:text-left">
+            <h2 id="final-cta-title" className={cn(H2, "max-w-xl")}>{FINAL_CTA.title}</h2>
+            <div className="mt-8 flex flex-wrap items-center justify-center gap-3 md:justify-start">
+              {isSignedIn ? (
+                <Button asChild size="lg" className={CTA_PILL} data-testid="link-final-cta-dashboard">
+                  <Link href="/dashboard">{WORKSPACE_LABEL}<ArrowRight aria-hidden="true" /></Link>
+                </Button>
+              ) : (
+                <Button asChild size="lg" className={CTA_PILL} data-testid="link-final-cta-signup">
+                  <Link href="/sign-up">{SIGN_UP_LABEL}<ArrowRight aria-hidden="true" /></Link>
+                </Button>
+              )}
+              <Button asChild variant="ghost" size="lg" className={`h-12 rounded-full px-5 text-base ${PRESS}`}>
+                <Link href="/pricing">{FINAL_CTA.pricing}</Link>
               </Button>
-              <Button asChild size="lg" variant="outline" className="h-12 border-white/20 bg-white/5 px-6 text-white hover:bg-white/10 hover:text-white">
-                <Link href="/contact">Talk to us</Link>
-              </Button>
-            </>
-          )}
+            </div>
+            {!isSignedIn && <p className={cn(SMALL, "mt-4")}>{FINAL_CTA.trust}</p>}
+          </div>
+
+          <div className="relative mx-auto w-full max-w-sm md:mr-0 md:max-w-xs">
+            <Photo name="hero" sizes="(min-width: 768px) 384px, 90vw" className="aspect-[4/3] object-[50%_30%] md:aspect-square" />
+            <div className={cn(CARD, "absolute -left-2 bottom-6 flex items-center gap-3 py-3 pl-3 pr-5 sm:-left-8")} data-product-ui="">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-md bg-primary/10 text-primary" aria-hidden="true"><Newspaper className="h-5 w-5" /></span>
+              <span>
+                <span className="block text-sm font-semibold text-foreground">{FINAL_CTA.notification.title}</span>
+                <span className={cn(SMALL, "block")}>{FINAL_CTA.notification.meta}</span>
+              </span>
+            </div>
+          </div>
         </div>
-      </Reveal>
+      </div>
     </section>
   );
 }

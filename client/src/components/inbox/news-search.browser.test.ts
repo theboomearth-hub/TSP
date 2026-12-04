@@ -251,7 +251,7 @@ describe("keyword news search in the Inbox", () => {
     await page.getByRole("button", { name: "Back to results" }).click();
     await browserExpect(newsRows()).toHaveCount(3);
 
-    // The scope switch sits in the suggestions on small screens.
+    // The scope switch sits in the suggestions.
     await page.getByTestId("input-inbox-search").fill("ai chips");
     await browserExpect(page.getByTestId("search-suggestions").getByRole("group", { name: "Search in" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -313,6 +313,9 @@ describe("keyword news search in the Inbox", () => {
     await page.getByRole("button", { name: "Try again" }).click();
     await browserExpect(newsRows()).toHaveCount(3);
 
+    // The scope choice sits in the suggestions under the field, not inside it.
+    await browserExpect(page.getByTestId("button-search-scope-inbox")).toHaveCount(0);
+    await page.getByTestId("input-inbox-search").click();
     await page.getByTestId("button-search-scope-inbox").click();
     const input = page.getByTestId("input-inbox-search");
     await browserExpect(input).toHaveAttribute("aria-label", "Search your Inbox");

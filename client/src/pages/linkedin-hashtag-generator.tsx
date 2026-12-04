@@ -7,14 +7,15 @@ import { Textarea } from "@/components/ui/textarea";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
 import { SEO } from "@/components/seo";
-import { Reveal } from "@/components/motion/reveal";
 import { MoreFreeTools, ToolFaqSection, ToolSignupCta } from "@/components/free-tools";
-import { fadeUp } from "@/lib/motion";
 import { track } from "@/lib/analytics-consent";
 import {
   LINKEDIN_HASHTAG_TOOL_DAILY_LIMIT, LINKEDIN_HASHTAG_TOOL_FAQS, LINKEDIN_HASHTAG_TOOL_PATH, LINKEDIN_HASHTAG_TOOL_SEO,
   MAX_HASHTAG_TEXT, MIN_HASHTAG_TEXT, linkedInHashtagToolJsonLd, type LinkedInHashtagToolResponse,
 } from "@shared/linkedin-hashtag-tool";
+import { Reveal } from "@/components/motion/reveal";
+import { ENTER, PRESS } from "@/components/motion/tokens";
+import { textLink } from "@/components/marketing/calm-page";
 
 type State = { status: "idle" } | { status: "working" } | { status: "done"; result: LinkedInHashtagToolResponse } | { status: "failed"; message: string; limited: boolean };
 
@@ -76,7 +77,7 @@ export default function LinkedInHashtagGeneratorPage() {
       <div className="flex flex-wrap gap-2">
         {tags.map(tag => (
           <button key={tag} type="button" onClick={() => toggle(tag)} aria-pressed={selected.includes(tag)}
-            className={`rounded-full border px-3 py-1.5 text-sm transition-colors ${selected.includes(tag) ? "border-primary bg-primary text-primary-foreground" : "bg-card text-foreground hover:border-primary"}`}
+            className={`rounded-full border px-3 py-1.5 text-sm ${PRESS} ${selected.includes(tag) ? "border-primary bg-primary text-primary-foreground" : "bg-card text-foreground hover:border-primary"}`}
             data-testid={`button-hashtag-${tag.slice(1).toLowerCase()}`}>
             {tag}
           </button>
@@ -93,27 +94,27 @@ export default function LinkedInHashtagGeneratorPage() {
       <main className="flex-1">
         <section className="bg-muted/30 py-10 lg:py-14">
           <div className="mx-auto max-w-3xl px-4 sm:px-6">
-            <Reveal variants={fadeUp} className="text-center">
-              <p className="mb-3 text-sm font-semibold uppercase tracking-wider text-info">Free tool · No sign-up</p>
-              <h1 className="heading-section mb-4 text-4xl sm:text-5xl" data-testid="text-hashtag-tool-headline">Free LinkedIn hashtag generator</h1>
+            <div className="text-center">
+              <p className="mb-6 inline-flex rounded-full bg-info-subtle px-3 py-1 text-[0.8125rem] font-medium text-info">Free tool · No sign-up</p>
+              <h1 className="mb-5 font-heading text-[clamp(2.75rem,6vw,4.5rem)] font-semibold leading-[1.02] tracking-[-0.03em] text-foreground text-balance break-words" data-testid="text-hashtag-tool-headline">Free LinkedIn hashtag generator</h1>
               <p className="mx-auto max-w-2xl text-lg text-muted-foreground">
                 Paste your post or describe its topic and get relevant hashtags: broad tags for reach and niche tags where you can stand out.
                 Up to {LINKEDIN_HASHTAG_TOOL_DAILY_LIMIT} free runs a day.
               </p>
-            </Reveal>
+            </div>
 
-            <form onSubmit={generate} className="mt-8 space-y-6 rounded-2xl border bg-card p-6 shadow-sm sm:p-8" data-testid="form-hashtag-tool">
+            <form onSubmit={generate} className="mt-8 space-y-6 rounded-card border border-border/70 bg-card p-6 sm:p-8" data-testid="form-hashtag-tool">
               <div className="space-y-2">
                 <Label htmlFor="hashtag-tool-text">Your post or topic</Label>
                 <Textarea id="hashtag-tool-text" rows={7} value={text} onChange={event => setText(event.target.value)} maxLength={MAX_HASHTAG_TEXT}
                   placeholder="Paste your LinkedIn post, or describe it: for example, lessons from moving a 40-person finance team to rolling forecasts."
                   data-testid="input-hashtag-tool-text" />
-                <p className="text-xs text-muted-foreground">
+                <p className="text-[0.8125rem] text-muted-foreground">
                   {tooShort ? `Write at least ${MIN_HASHTAG_TEXT} characters (${text.trim().length} so far).` : `${text.trim().length.toLocaleString()} / ${MAX_HASHTAG_TEXT.toLocaleString()} characters`}
                 </p>
               </div>
 
-              <Button type="submit" size="lg" className="w-full" disabled={!canSubmit} data-testid="button-generate-hashtags">
+              <Button type="submit" className={`min-h-12 w-full rounded-full px-6 text-[0.9375rem] font-semibold ${PRESS}`} disabled={!canSubmit} data-testid="button-generate-hashtags">
                 {state.status === "working" ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />Finding hashtags…</> : <><Hash className="mr-2 h-4 w-4" aria-hidden="true" />Suggest hashtags</>}
               </Button>
 
@@ -121,23 +122,23 @@ export default function LinkedInHashtagGeneratorPage() {
                 <div role="alert" className="space-y-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm">
                   <p className="font-medium text-destructive">{state.message}</p>
                   {state.limited && (
-                    <Button asChild size="sm"><Link href="/sign-up" onClick={() => track("tool_signup_click", { tool: TOOL, placement: "limit" })}>Create a free account</Link></Button>
+                    <Button asChild className={`min-h-11 rounded-full px-5 ${PRESS}`}><Link href="/sign-up" onClick={() => track("tool_signup_click", { tool: TOOL, placement: "limit" })}>Create a free account</Link></Button>
                   )}
                 </div>
               )}
             </form>
 
             {state.status === "done" && (
-              <div className="mt-8 space-y-5 rounded-2xl border bg-card p-6 shadow-sm sm:p-8" data-testid="section-hashtag-result">
+              <div className={`${ENTER} mt-8 space-y-5 rounded-card border border-border/70 bg-card p-6 sm:p-8`} data-testid="section-hashtag-result">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <h2 className="font-heading text-xl font-semibold text-foreground">Your hashtags</h2>
-                  <Button type="button" variant="outline" size="sm" onClick={copy} disabled={selected.length === 0} data-testid="button-copy-hashtags">
+                  <Button type="button" variant="outline" className={`min-h-11 rounded-full px-4 ${PRESS}`} onClick={copy} disabled={selected.length === 0} data-testid="button-copy-hashtags">
                     {copied ? <><Check className="mr-1.5 h-4 w-4" aria-hidden="true" />Copied</> : <><ClipboardCopy className="mr-1.5 h-4 w-4" aria-hidden="true" />Copy {selected.length} selected</>}
                   </Button>
                 </div>
                 {group("Broad", "bigger audience, more competition", state.result.broad)}
                 {group("Niche", "smaller, more relevant audience", state.result.niche)}
-                <p className="text-xs text-muted-foreground">Tap a tag to add or remove it. Three to five tags per post is plenty.</p>
+                <p className="text-[0.8125rem] text-muted-foreground">Tap a tag to add or remove it. Three to five tags per post is plenty.</p>
                 <ToolSignupCta tool={TOOL} />
               </div>
             )}
@@ -146,12 +147,12 @@ export default function LinkedInHashtagGeneratorPage() {
 
         <section className="py-16 lg:py-20">
           <div className="mx-auto max-w-3xl px-4 sm:px-6">
-            <h2 className="heading-section mb-6">How to use hashtags on LinkedIn</h2>
-            <div className="space-y-4 text-muted-foreground">
+            <Reveal><h2 className="mb-6 font-heading text-[clamp(2rem,3.5vw,3rem)] font-semibold leading-[1.1] tracking-[-0.02em] text-foreground text-balance">How to use hashtags on LinkedIn</h2></Reveal>
+            <Reveal className="space-y-4 text-muted-foreground">
               <p>Hashtags help LinkedIn understand what your post is about and show it to people who follow those topics. They are a small boost, not a growth strategy: a strong opening line and a clear point of view matter far more.</p>
               <p>Use three to five tags at the end of the post. Mix one or two broad tags with two or three niche ones that describe your exact subject, industry or role. Write them in PascalCase (#SupplyChain, not #supplychain) so they are easier to read and work with screen readers.</p>
-              <p>Need the post itself? Write the opening with the <Link href="/tools/linkedin-hook-generator" className="font-medium text-primary underline-offset-4 hover:underline">free hook generator</Link>, or turn a news story into a full draft with the <Link href="/tools/linkedin-post-generator" className="font-medium text-primary underline-offset-4 hover:underline">LinkedIn post generator</Link>.</p>
-            </div>
+              <p>Need the post itself? Write the opening with the <Link href="/tools/linkedin-hook-generator" className={textLink}>free hook generator</Link>, or turn a news story into a full draft with the <Link href="/tools/linkedin-post-generator" className={textLink}>LinkedIn post generator</Link>.</p>
+            </Reveal>
           </div>
         </section>
 

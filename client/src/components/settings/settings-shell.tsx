@@ -39,11 +39,14 @@ export function SettingsShell() {
   const active = SETTINGS_SECTIONS.includes(requested as SettingsSection) ? requested as SettingsSection : "account";
   const [visited, setVisited] = useState<Set<string>>(() => new Set([active]));
   const [contentAction, setContentAction] = useState<SettingsSaveAction | null>(null);
+  // Sections fade in (180ms) when you switch to them, not on the first load (the page itself already fades in).
+  const [switched, setSwitched] = useState(false);
   // Keep visited forms mounted so switching sections does not discard edits.
   useEffect(() => {
     setVisited((current) => current.has(active) ? current : new Set([...current, active]));
   }, [active]);
   function selectSection(section: string) {
+    setSwitched(true);
     const next = new URLSearchParams(search);
     next.set("tab", section);
     next.delete("section");
@@ -73,11 +76,13 @@ export function SettingsShell() {
         <Tabs value={active} onValueChange={selectSection} orientation={isMobile ? "horizontal" : "vertical"} className={cn("flex min-w-0 flex-col gap-6", !isMobile && "md:flex-row md:items-start")}>
           {navigation}
           <div className="min-w-0 flex-1">
-            {SETTINGS_SECTIONS.map((section) => <TabsContent key={section} value={section} forceMount className="mt-0 data-[state=inactive]:hidden">
+            {SETTINGS_SECTIONS.map((section) => <TabsContent key={section} value={section} forceMount className={cn("mt-0 data-[state=inactive]:hidden", switched && "motion-safe:data-[state=active]:animate-in motion-safe:data-[state=active]:fade-in-0 [animation-duration:var(--motion-normal)] ease-out")}>
               {(visited.has(section) || section === active) && <>
                 {section === "account" && <AccountSettings />}
                 {section === "content" && <>
-                  <div className="sticky -top-4 z-10 mb-4 flex flex-wrap items-center justify-between gap-3 border-b bg-background/95 py-2 backdrop-blur sm:-top-6"><h2 className="text-lg font-semibold">Voice, interests &amp; sources</h2>{contentAction && <Button onClick={contentAction.onSave} disabled={contentAction.isPending || contentAction.disabled} data-testid="button-save-content-preferences">{contentAction.isPending ? "Saving…" : "Save Content Preferences"}</Button>}</div>
+                  <div className="sticky -top-4 z-10 mb-4 flex flex-wrap items-center justify-between gap-3 border-b bg-background/95 py-2 backdrop-blur sm:-top-6"><h2 className="text-lg font-semibold">Voice, interests &amp; sources</h2>{/* When there are changes to save, the button slides up 4px and fades in (180ms); typing never replays it. */}
+                    {contentAction && <Button onClick={contentAction.onSave} disabled={contentAction.isPending || contentAction.disabled} data-testid="button-save-content-preferences"
+                      className={cn(!contentAction.disabled && "motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 [animation-duration:var(--motion-normal)] ease-out")}>{contentAction.isPending ? "Saving…" : "Save Content Preferences"}</Button>}</div>
                   <ProfileSettingsPage embedded onSaveActionChange={setContentAction} />
                   <EditorialVoiceSettings />
                 </>}

@@ -2,8 +2,8 @@ import { expect, test } from "@playwright/test";
 import { expectNoTourOnNewDevice } from "./app-tour";
 
 const publicRoutes = [
-  { path: "/", heading: /Turn industry news into LinkedIn influence/i },
-  { path: "/pricing", heading: /Begin with your voice/i },
+  { path: "/", heading: /Your take on today.s industry news/i },
+  { path: "/pricing", heading: /Simple pricing/i },
   { path: "/how-it-works", heading: /Turn industry news into thoughtful LinkedIn posts/i },
   { path: "/use-cases", heading: /Start with the outcome/i },
   { path: "/use-cases/thought-leadership", heading: /Build authority from what is happening now/i },
@@ -45,7 +45,7 @@ test("shows useful recovery actions for unknown routes", async ({ page }) => {
   await expect(page.locator('link[rel="canonical"]')).toHaveCount(0);
   await page.getByRole("button", { name: "Go back" }).click();
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.locator("h1").first()).toHaveText(/Turn industry news into LinkedIn influence/i);
+  await expect(page.locator("h1").first()).toHaveText(/Your take on today.s industry news/i);
 });
 
 test("reduced motion renders public content immediately", async ({ page }) => {

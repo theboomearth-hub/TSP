@@ -48,7 +48,7 @@ export function InboxRefreshProgress({
           className="fixed bottom-6 right-6 w-80 z-50"
         >
           <div
-            className={`rounded-lg border-2 p-4 shadow-lg ${
+            className={`rounded-lg border p-4 ${
               isFailed
                 ? "border-destructive bg-destructive/10"
                 : isCompleted

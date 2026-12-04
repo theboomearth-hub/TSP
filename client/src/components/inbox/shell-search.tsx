@@ -55,14 +55,18 @@ function OperatorsHelp({ className, testId }: Readonly<{ className?: string; tes
   );
 }
 
-function ScopeSwitch({ scope, onChange, className, testId }: Readonly<{ scope: Scope; onChange: (scope: Scope) => void; className?: string; testId: string }>) {
+/** Where Enter searches: your Inbox (filters as you type) or news. Lives in the suggestions, not in the field. */
+function ScopeSwitch({ scope, onChange }: Readonly<{ scope: Scope; onChange: (scope: Scope) => void }>) {
   return (
-    <div role="group" aria-label="Search in" className={cn("shrink-0 items-center rounded-md bg-background/70 p-0.5 text-xs", className)} onMouseDown={keepInputFocus}>
-      {(["inbox", "news"] as const).map(option => <button key={option} type="button" aria-pressed={scope === option} onClick={() => onChange(option)}
-        className={cn("h-7 rounded px-2.5 font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring", scope === option ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground")}
-        data-testid={`${testId}-${option}`}>
-        {option === "inbox" ? "Inbox" : "News"}
-      </button>)}
+    <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground" onMouseDown={keepInputFocus}>
+      <span aria-hidden="true">Search in</span>
+      <div role="group" aria-label="Search in" className="flex shrink-0 items-center rounded-full bg-muted p-0.5">
+        {(["inbox", "news"] as const).map(option => <button key={option} type="button" aria-pressed={scope === option} onClick={() => onChange(option)}
+          className={cn("h-7 rounded-full px-3 font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring", scope === option ? "bg-card text-foreground ring-1 ring-border" : "text-muted-foreground hover:text-foreground")}
+          data-testid={`button-search-scope-${option}`}>
+          {option === "inbox" ? "Your Inbox" : "News"}
+        </button>)}
+      </div>
     </div>
   );
 }
@@ -116,7 +120,7 @@ export function ShellSearch({ query, setQuery, inputRef }: Readonly<{ query: str
 
   return (
     <form ref={formRef} role="search" aria-label={scope === "news" ? "Search news" : "Search your Inbox"}
-      className="relative flex h-11 min-w-0 max-w-3xl flex-1 items-center gap-2 rounded-md border border-transparent bg-muted pl-3 pr-1 focus-within:border-input focus-within:bg-card focus-within:shadow-sm"
+      className="relative flex h-11 min-w-0 max-w-2xl flex-1 items-center gap-2 rounded-full border border-transparent bg-muted pl-4 pr-1.5 focus-within:border-border focus-within:bg-card"
       onBlur={event => {
         const next = event.relatedTarget instanceof Element ? event.relatedTarget : null;
         // The operators popover renders in a portal; opening it from the suggestions must keep them open.
@@ -137,22 +141,21 @@ export function ShellSearch({ query, setQuery, inputRef }: Readonly<{ query: str
         placeholder={scope === "news" ? "Search news" : "Search"}
         aria-label={scope === "news" ? "Search news" : "Search your Inbox"}
         className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground" data-testid="input-inbox-search" />
-      {text && <button type="button" className="rounded p-1 text-muted-foreground hover:text-foreground" aria-label="Clear search" onClick={() => { setText(""); inputRef.current?.focus(); }}><X className="h-4 w-4" aria-hidden="true" /></button>}
+      {text && <button type="button" className="rounded-full p-1 text-muted-foreground hover:text-foreground" aria-label="Clear search" onClick={() => { setText(""); inputRef.current?.focus(); }}><X className="h-4 w-4" aria-hidden="true" /></button>}
       {scope === "news" && <OperatorsHelp className="hidden sm:flex" testId="button-search-operators" />}
-      <ScopeSwitch scope={scope} onChange={switchScope} className="hidden sm:flex" testId="button-search-scope" />
-      {open && trimmed && <div className="fixed inset-x-2 top-14 z-40 rounded-md border bg-popover p-1 text-popover-foreground shadow-lg sm:absolute sm:inset-x-0 sm:top-full sm:mt-1"
+      {open && trimmed && <div className="fixed inset-x-2 top-14 z-40 rounded-lg border border-border/70 bg-popover p-1.5 text-popover-foreground shadow-lg sm:absolute sm:inset-x-0 sm:top-full sm:mt-1"
         onMouseDown={keepInputFocus} data-testid="search-suggestions">
-        <div className="mb-1 flex items-center justify-between gap-2 sm:hidden">
-          <ScopeSwitch scope={scope} onChange={switchScope} className="flex" testId="button-suggestion-scope" />
-          {scope === "news" && <OperatorsHelp className="flex" testId="button-suggestion-operators" />}
+        <div className="mb-1 flex items-center justify-between gap-2 border-b border-border/70 px-2 pb-1.5 pt-1">
+          <ScopeSwitch scope={scope} onChange={switchScope} />
+          {scope === "news" && <OperatorsHelp className="flex sm:hidden" testId="button-suggestion-operators" />}
         </div>
         <button ref={suggestionRef} type="button" onClick={() => searchNews(text)}
           onKeyDown={event => { if (event.key === "ArrowUp" || event.key === "Escape") { event.preventDefault(); inputRef.current?.focus(); if (event.key === "Escape") setOpen(false); } }}
-          className="flex min-h-10 w-full items-center gap-3 rounded px-3 text-left text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+          className="flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-left text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
           data-testid="button-search-news">
           <Newspaper className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate">Search news for <span className="font-semibold">{`\u201c${trimmed}\u201d`}</span></span>
-          {scope === "news" && <kbd className="hidden rounded border px-1.5 font-mono text-[11px] text-muted-foreground sm:inline">Enter</kbd>}
+          {scope === "news" && <kbd className="hidden rounded border px-1.5 font-mono text-xs text-muted-foreground sm:inline">Enter</kbd>}
         </button>
       </div>}
     </form>

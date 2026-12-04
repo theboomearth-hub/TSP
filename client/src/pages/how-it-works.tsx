@@ -1,149 +1,65 @@
-import { Link } from "wouter";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Check, Linkedin } from "lucide-react";
-import { SiteHeader } from "@/components/site-header";
-import { SiteFooter } from "@/components/site-footer";
+import type { ReactNode } from "react";
 import { SEO } from "@/components/seo";
+import {
+  CallToAction, CalmPage, Container, PageIntro, Section, StartButton, leadLine, sectionHeading,
+} from "@/components/marketing/calm-page";
+import { ApproveVignette, DraftVignette, StoryVignette } from "@/components/marketing/vignettes";
+import { ProductDemo } from "@/components/landing/product-demo";
+import { cn } from "@/lib/utils";
 import { Reveal } from "@/components/motion/reveal";
-import { fadeUp } from "@/lib/motion";
+
+/** The home page's three steps. Each step: a name, one short line, one product vignette. */
+const STEPS: ReadonlyArray<{ title: string; body: string; visual: ReactNode }> = [
+  { title: "Pick a story", body: "Pundit reads your sources each morning. Choose the story worth your take.", visual: <StoryVignette animate /> },
+  { title: "Get your take", body: "Pundit drafts your view in your tone and names the source.", visual: <DraftVignette animate /> },
+  { title: "Approve and post", body: "Edit, then post or schedule to LinkedIn. Nothing goes out without you.", visual: <ApproveVignette animate /> },
+];
 
 export default function HowItWorks() {
   return (
-    <div className="min-h-screen flex flex-col bg-background">
-      <SEO 
+    <CalmPage testId="section-how-it-works">
+      <SEO
         title="How It Works: AI LinkedIn Posts From Industry News | TheSocialPundit"
         rawTitle
         canonical="/how-it-works"
         description="See how TheSocialPundit finds current news in your field, drafts thoughtful LinkedIn posts in your voice, and waits for your approval before publishing."
       />
-      <SiteHeader />
-      
-      <main className="flex-1">
-        <section className="py-20 lg:py-28 bg-muted/30" data-testid="section-how-it-works">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="text-center mb-20">
-              <Reveal variants={fadeUp}>
-              <h1 className="heading-display mb-6" data-testid="text-how-it-works-headline">
-                Turn industry news into thoughtful LinkedIn posts.
-              </h1>
-              <p className="text-lg text-muted-foreground max-w-2xl mx-auto mb-8">
-                TheSocialPundit turns global industry news into thoughtful LinkedIn posts in your voice.
-              </p>
-              <Button asChild size="lg">
-                <Link href="/sign-up" data-testid="link-get-started-how-it-works">Get Started Free</Link>
-              </Button>
-              </Reveal>
-            </div>
-            
-            <div className="space-y-24">
-              <Reveal variants={fadeUp}>
-              <div className="grid lg:grid-cols-2 gap-12 items-center" data-testid="section-step-1">
-                <div className="space-y-6">
-                  <p className="text-sm font-semibold text-primary uppercase tracking-wide">Step 1</p>
-                  <h2 className="heading-section">Tell us who you are.</h2>
-                  <p className="text-muted-foreground">
-                    Skip the long forms. Provide a few sentences about your role and interests. Our AI infers your professional identity, target audience, and the narrative pillars that define your expertise.
-                  </p>
-                  <ul className="space-y-3">
-                    <li className="flex items-center gap-2 text-sm">
-                      <Check className="w-4 h-4 text-primary" />
-                      <span>Minimal manual input required</span>
-                    </li>
-                    <li className="flex items-center gap-2 text-sm">
-                      <Check className="w-4 h-4 text-primary" />
-                      <span>AI-generated interest map</span>
-                    </li>
-                  </ul>
-                </div>
-                <Card className="p-6 bg-background">
-                  <p className="text-sm italic text-muted-foreground mb-4">
-                    "I'm a VP of Product at a scaling Fintech. I care about cross-border payments, regulatory shifts, and product-led growth."
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    <Badge variant="outline">Fintech</Badge>
-                    <Badge variant="outline">B2B Payments</Badge>
-                    <Badge variant="outline">Leadership</Badge>
-                  </div>
-                </Card>
-              </div>
-              </Reveal>
-              
-              <Reveal variants={fadeUp}>
-              <div className="grid lg:grid-cols-2 gap-12 items-center" data-testid="section-step-2">
-                <Card className="p-0 bg-card text-card-foreground order-2 lg:order-1 overflow-hidden">
-                  <div className="p-4 space-y-3">
-                    <div className="flex items-center justify-between gap-2 p-3 bg-muted rounded-md flex-wrap">
-                      <span className="text-xs font-semibold text-info uppercase">TechCrunch</span>
-                      <span className="text-xs text-muted-foreground">2m ago</span>
-                    </div>
-                    <p className="text-sm px-3">Stripe expands to 5 new markets in SE Asia.</p>
-                    
-                    <div className="flex items-center justify-between gap-2 p-3 bg-muted rounded-md flex-wrap">
-                      <span className="text-xs font-semibold text-info uppercase">WSJ</span>
-                      <span className="text-xs text-muted-foreground">9h ago</span>
-                    </div>
-                    <p className="text-sm px-3">New regulatory framework for stablecoins proposed.</p>
-                  </div>
-                </Card>
-                <div className="space-y-6 order-1 lg:order-2">
-                  <p className="text-sm font-semibold text-primary uppercase tracking-wide">Step 2</p>
-                  <h2 className="heading-section">Your Discover feed comes alive.</h2>
-                  <p className="text-muted-foreground">
-                    Pundit picks trusted publications in your field and adds relevant regional news, then shows you the stories that match what you want to be known for. No noise, no endless scrolling.
-                  </p>
-                </div>
-              </div>
-              </Reveal>
-              
-              <Reveal variants={fadeUp}>
-              <div className="grid lg:grid-cols-2 gap-12 items-center" data-testid="section-step-3">
-                <div className="space-y-6">
-                  <p className="text-sm font-semibold text-primary uppercase tracking-wide">Step 3</p>
-                  <h2 className="heading-section">AI drafts insights in your POV.</h2>
-                  <p className="text-muted-foreground">
-                    The platform doesn't just summarize news; it injects your unique perspective. Whether you want to challenge industry norms or provide deep analysis, the AI drafts high-signal posts ready for your final touch.
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    <Badge variant="secondary">Contrarian</Badge>
-                    <Badge variant="secondary">Authoritative</Badge>
-                  </div>
-                </div>
-                <Card className="p-6 bg-background">
-                  <p className="text-sm italic">
-                    "Most people look at the new stablecoin regulation as a hurdle. I see it as the final brick in the bridge between DeFi and Enterprise. If you're not planning for a regulated crypto stack now, you're already behind."
-                  </p>
-                </Card>
-              </div>
-              </Reveal>
-              
-              <Reveal variants={fadeUp}>
-              <div className="grid lg:grid-cols-2 gap-12 items-center" data-testid="section-step-4">
-                <Card className="p-6 bg-background order-2 lg:order-1">
-                  <div className="flex flex-col items-center gap-3 py-6">
-                    <div className="grid h-14 w-14 place-items-center rounded-xl bg-brand-linkedin/10 text-brand-linkedin">
-                      <Linkedin className="h-7 w-7" aria-hidden="true" />
-                    </div>
-                    <span className="text-sm font-semibold text-foreground">LinkedIn</span>
-                    <span className="text-xs text-muted-foreground">Your voice, your approval</span>
-                  </div>
-                </Card>
-                <div className="space-y-6 order-1 lg:order-2">
-                  <p className="text-sm font-semibold text-primary uppercase tracking-wide">Step 4</p>
-                  <h2 className="heading-section">Publish on LinkedIn when you&apos;re ready.</h2>
-                  <p className="text-muted-foreground">
-                    Connect your LinkedIn account, review the final draft, then publish or schedule it. Every decision stays in your hands.
-                  </p>
-                </div>
-              </div>
-              </Reveal>
-            </div>
-          </div>
-        </section>
-      </main>
-      
-      <SiteFooter />
-    </div>
+      <PageIntro centered testId="text-how-it-works-headline"
+        title="From industry news to your post."
+        intro="Three steps. You approve every one."
+        actions={<StartButton />}>
+        <div className="mx-auto mt-14 max-w-4xl md:mt-16">
+          <ProductDemo autoPlay windowTestId="how-it-works-demo" />
+        </div>
+      </PageIntro>
+
+      <ol aria-label="The three steps">
+        {STEPS.map((step, index) => (
+          <li key={step.title} data-testid={`section-step-${index + 1}`}>
+            <Section tone={index % 2 === 0 ? "muted" : "plain"} labelledBy={`step-${index + 1}-title`} className="overflow-hidden">
+              <Container className="grid items-center gap-12 lg:grid-cols-2 lg:gap-20">
+                <Reveal className={cn("min-w-0", index % 2 === 1 && "lg:order-2")}>
+                  <span className="grid h-10 w-10 place-items-center rounded-full bg-primary/10 font-heading text-lg font-semibold text-primary" aria-hidden="true">{index + 1}</span>
+                  <h2 id={`step-${index + 1}-title`} className={cn(sectionHeading, "mt-6")}>
+                    <span className="sr-only">Step {index + 1}: </span>{step.title}
+                  </h2>
+                  <p className={cn(leadLine, "mt-4 max-w-md")}>{step.body}</p>
+                </Reveal>
+                <Reveal delay={0.04} className={cn("relative mx-auto w-full min-w-0 max-w-xl", index % 2 === 1 && "lg:order-1")}>
+                  <div className="pointer-events-none absolute -inset-16 rounded-full bg-[radial-gradient(closest-side,hsl(var(--primary)/0.08),transparent)]" aria-hidden="true" />
+                  <div className="relative">{step.visual}</div>
+                </Reveal>
+              </Container>
+            </Section>
+          </li>
+        ))}
+      </ol>
+
+      <Section>
+        <Container>
+          <CallToAction title="Try it on today's news." testId="link-get-started-how-it-works" />
+        </Container>
+      </Section>
+    </CalmPage>
   );
 }

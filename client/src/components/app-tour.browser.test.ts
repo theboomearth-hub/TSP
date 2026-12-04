@@ -46,9 +46,15 @@ beforeAll(async () => {
                 <input aria-label="Message Pundit" value={focus} onChange={e => setFocus(e.target.value)} className="fixed bottom-8 left-4 w-64 border p-3" />
                 <Button type="submit">Send</Button>
               </form>
-              <Button data-app-tour="setup-build" onClick={() => report("setup-started")}>Build my setup</Button>
-              <Button data-testid="button-complete-onboarding" className="hidden lg:block" onClick={() => {report("setup-saved"); onComplete();}}>Start my workspace</Button>
-              <Button data-app-tour="setup-tab" className="lg:hidden">Your setup</Button>
+              {/* ?quick: one-click setup shows its progress, then saves and opens the workspace (no result screen). */}
+              {window.location.search.includes("quick") ? <>
+                <ol data-app-tour="setup-build" aria-label="Pundit's progress" className="w-64 border p-3"><li>Read what you do</li><li>Save your setup</li></ol>
+                <Button onClick={() => {report("setup-saved"); onComplete();}}>Quick setup saved</Button>
+              </> : <>
+                <Button data-app-tour="setup-build" onClick={() => report("setup-started")}>Build my setup</Button>
+                <Button data-testid="button-complete-onboarding" className="hidden lg:block" onClick={() => {report("setup-saved"); onComplete();}}>Start my workspace</Button>
+                <Button data-app-tour="setup-tab" className="lg:hidden">Your setup</Button>
+              </>}
             </> : <>
               {location === "/dashboard/settings" && <Button data-testid="button-connect-linkedin" onClick={() => report("connected")}>Connect account</Button>}
               {location === "/dashboard/discover" && <Button data-testid="button-generate-story" onClick={() => {report("create-opened"); navigate("/dashboard/create");}}>Write a post</Button>}
@@ -244,6 +250,42 @@ describe("interactive app tour", () => {
     await page.reload();
     await browserExpect(page.getByTestId("dialog-app-tour")).toHaveCount(0);
     await page.getByRole("button", { name: "Reopen tour" }).click();
+    await assertStep("Connect an account (optional)");
+  }, 20000);
+
+  it("stays closed over setup started from the home page's sentence, and App tour still opens it", async () => {
+    await page.evaluate(() => localStorage.setItem("tsp:pending-focus", JSON.stringify({ focus: "I lead growth at a B2B fintech in India.", at: Date.now() })));
+    await page.goto(`${origin}/onboarding?quick=1`);
+    await browserExpect(page.getByRole("textbox", { name: "Message Pundit" })).toBeVisible();
+    await page.waitForTimeout(300);
+    await browserExpect(page.getByTestId("dialog-app-tour")).toHaveCount(0);
+    await page.reload();
+    await page.waitForTimeout(300);
+    await browserExpect(page.getByTestId("dialog-app-tour")).toHaveCount(0);
+    await page.getByRole("button", { name: "Reopen tour" }).click();
+    await assertStep("Start by talking to Pundit");
+    await page.getByRole("button", { name: "Close tour" }).click();
+    // Setup saves and the workspace opens without the guide; App tour continues after setup.
+    await page.getByRole("button", { name: "Quick setup saved" }).click();
+    await browserExpect(page.getByTestId("route")).toHaveText("/dashboard");
+    await browserExpect(page.getByTestId("dialog-app-tour")).toHaveCount(0);
+    await page.getByRole("button", { name: "Reopen tour" }).click();
+    await assertStep("Connect an account (optional)");
+  }, 20000);
+
+  it("points the review step at quick setup's progress, which has no result screen", async () => {
+    await page.goto(`${origin}/onboarding?quick=1`);
+    await assertStep("Start by talking to Pundit");
+    await nextStep();
+    await nextStep();
+    await assertStep("Review your curated setup");
+    await assertSpotlight('[data-app-tour="setup-build"]');
+    await browserExpect(page.getByTestId("dialog-app-tour")).toContainText("then opens your workspace, where your first stories arrive");
+    // Quick setup saves by itself (the callout may cover this fixture's stand-in button).
+    await page.getByRole("button", { name: "Quick setup saved" }).evaluate(button => (button as HTMLButtonElement).click());
+    await assertDone(true);
+    await browserExpect(page.getByTestId("dialog-app-tour").getByText("Waiting for this control to appear", { exact: false })).toHaveCount(0);
+    await nextStep();
     await assertStep("Connect an account (optional)");
   }, 20000);
 

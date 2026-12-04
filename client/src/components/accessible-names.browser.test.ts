@@ -16,7 +16,7 @@ const fixture = `
   import { Router } from "wouter";
   import { SiteHeader } from "@/components/site-header";
   import { DashboardNavbar } from "@/components/dashboard/navbar";
-  import { PlatformStrip } from "@/components/landing/platform-strip";
+  import { HeroVisual } from "@/components/landing/hero";
   import { DecorativeIcons } from "@/components/decorative-icons";
   import { AppTourProvider } from "@/components/app-tour";
   import { HelpProvider } from "@/components/help-panel";
@@ -29,7 +29,7 @@ const fixture = `
         h(SiteHeader),
         h(AppTourProvider, { scope: null, enabled: false },
           h(HelpProvider, null, h(SidebarProvider, null, h(DashboardNavbar)))),
-        h(PlatformStrip)))));
+        h(HeroVisual)))));
 `;
 
 let browser: Browser;
@@ -48,6 +48,9 @@ beforeAll(async () => {
     jsx: "automatic",
     define: { "process.env.NODE_ENV": '"test"' },
     plugins: [{ name: "stub-app-boundaries", setup(builder) {
+      // The home page hero imports photos; stand in a URL for each, as landing.browser.test.ts does.
+      builder.onResolve({ filter: /\.webp$/ }, args => ({ path: path.basename(args.path), namespace: "image" }));
+      builder.onLoad({ filter: /.*/, namespace: "image" }, args => ({ loader: "js", contents: `export default "/images/${args.path}";` }));
       builder.onResolve({ filter: /^@\/lib\/(auth|dev-auth)$|^@\/hooks\/use-toast$|^@\/components\/seo$|\/create-post-provider$/ }, args => ({ path: args.path, namespace: "stub" }));
       builder.onLoad({ filter: /.*/, namespace: "stub" }, args => ({ loader: "js", contents:
         args.path.endsWith("dev-auth") ? "export const useIsSignedIn = () => false;" :
@@ -76,7 +79,7 @@ async function openFixture(): Promise<Page> {
   await page.addStyleTag({ content: css });
   await page.addScriptTag({ content: script });
   try {
-    await page.getByTestId("section-platform-strip").waitFor();
+    await page.getByTestId("hero-visual").waitFor();
   } catch (error) {
     throw new Error(`Fixture did not render: ${errors.join("; ") || String(error)}`);
   }
@@ -116,7 +119,7 @@ describe("accessible names at phone width", () => {
   it("keeps brand icons out of the accessibility tree", async () => {
     const page = await openFixture();
     try {
-      const icons = page.getByTestId("section-platform-strip").locator("svg");
+      const icons = page.getByTestId("hero-visual").locator("svg");
       expect(await icons.count()).toBeGreaterThan(0);
       expect(await icons.evaluateAll(svgs => svgs.filter(svg => svg.getAttribute("aria-hidden") !== "true").length)).toBe(0);
     } finally { await page.close(); }

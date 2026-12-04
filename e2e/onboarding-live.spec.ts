@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-// One sentence to Pundit sets up the feed; the dashboard opens with Discover filling.
+// One sentence to Pundit sets up the feed; the workspace then opens by itself with Discover filling.
 // Needs an account that has not finished setup: the provisioned live-acceptance account has,
 // so this skips for it unless its profile is reset to onboarding_status 'not-started'.
 test("new user reaches a populated workspace from one sentence to Pundit", async ({ page }) => {
@@ -20,16 +20,17 @@ test("new user reaches a populated workspace from one sentence to Pundit", async
   ]);
   await expect(page).toHaveURL(/\/dashboard/);
 
-  const question = page.getByRole("heading", { name: "What do you do, and who do you want to reach?" });
+  const question = page.getByRole("heading", { level: 1, name: "What do you do?", exact: true });
   const setupShown = await question.waitFor({ timeout: 15_000 }).then(() => true, () => false);
   test.skip(!setupShown, "This account has already finished setup; reset its profile to cover onboarding.");
 
   await page.getByRole("textbox", { name: "Message Pundit" })
     .fill("I lead product marketing at a SaaS company and write for B2B marketers in India about AI and go-to-market.");
   await page.getByRole("button", { name: "Set me up" }).click();
-  await expect(page.getByRole("heading", { name: "Your feed is ready" })).toBeVisible({ timeout: 120_000 });
-
-  await page.getByRole("button", { name: "Go to my dashboard", exact: true }).click();
+  // No result screen: the workspace opens by itself once the first stories are in (20 s at most after the save).
+  const working = page.getByRole("region", { name: "Pundit is setting you up" });
+  await expect(working).toBeVisible();
+  await expect(working).toHaveCount(0, { timeout: 120_000 });
   await expect(page).toHaveURL(/\/dashboard$/);
   await expect(question).toHaveCount(0);
   await expect.poll(async () => {

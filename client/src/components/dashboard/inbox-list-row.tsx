@@ -39,7 +39,7 @@ export function InboxListRow({ item, isActive, isNew = false, onSelect }: Readon
       aria-current={isActive}
       data-new={isNew || undefined}
       className={`flex w-full items-start gap-3 border-b border-l-2 px-4 py-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
-        isActive ? "border-primary bg-accent text-foreground shadow-sm" : isNew ? "border-transparent bg-primary/5 hover:bg-primary/10" : "border-transparent hover:bg-card/80"
+        isActive ? "border-primary bg-accent text-foreground" : isNew ? "border-transparent bg-primary/5 hover:bg-primary/10" : "border-transparent hover:bg-card/80"
       }`}
     >
       <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${avatarClassFor(item.source)}`}>

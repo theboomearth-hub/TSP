@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { ChevronDown, CircleHelp, CreditCard, LayoutPanelLeft, LogOut, Settings } from "lucide-react";
 import { SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
@@ -82,7 +82,15 @@ export function DashboardNavbar() {
 }
 
 /** Account actions shared by the classic navbar and the Inbox top bar. */
-export function AccountMenu({ layoutSwitch }: Readonly<{ layoutSwitch?: { label: string; onSelect: () => void } }>) {
+/**
+ * The account menu for both layouts. The Inbox passes `extraItems` (Quick settings, LinkedIn connection) shown
+ * first, and `onCloseAutoFocus` so choosing one of them can move focus into the panel it opens.
+ */
+export function AccountMenu({ layoutSwitch, extraItems, onCloseAutoFocus }: Readonly<{
+  layoutSwitch?: { label: string; onSelect: () => void };
+  extraItems?: ReactNode;
+  onCloseAutoFocus?: (event: Event) => void;
+}>) {
   const { openTour } = useAppTour();
   const { user } = useAuth();
   const isSignedIn = useIsSignedIn();
@@ -105,6 +113,7 @@ export function AccountMenu({ layoutSwitch }: Readonly<{ layoutSwitch?: { label:
             className="flex min-h-11 items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted ring-offset-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             // WCAG 2.5.3: the visible initials are part of the name.
             aria-label={`Account menu, ${initials}`}
+            title="Account and settings"
             data-testid="button-navbar-account"
           >
             <Avatar className="h-[max(1.75rem,1.5em)] w-[max(1.75rem,1.5em)] text-xs">
@@ -114,12 +123,13 @@ export function AccountMenu({ layoutSwitch }: Readonly<{ layoutSwitch?: { label:
             <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-56">
+        <DropdownMenuContent align="end" className="w-60" onCloseAutoFocus={onCloseAutoFocus}>
           <div className="px-2 py-1.5">
             <p className="text-sm font-medium truncate">{firstName} {lastName}</p>
             <p className="text-xs text-muted-foreground truncate">{primaryEmail}</p>
           </div>
           <DropdownMenuSeparator />
+          {extraItems}
           <DropdownMenuItem asChild>
             <Link href="/dashboard/settings" data-testid="link-navbar-settings">
               <Settings className="w-4 h-4 mr-2" />

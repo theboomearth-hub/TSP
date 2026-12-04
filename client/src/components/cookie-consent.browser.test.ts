@@ -1,8 +1,11 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { build } from "esbuild";
+import postcss from "postcss";
+import tailwindcss from "tailwindcss";
 import { chromium, type Browser, type Page } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import config from "../../../tailwind.config";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 // The real banner and consent module; a stand-in footer link opens the settings.
@@ -45,6 +48,7 @@ const fixture = `
 
 let browser: Browser;
 let script: string;
+let css: string;
 beforeAll(async () => {
   const bundle = await build({
     stdin: { contents: fixture, resolveDir: root, loader: "tsx" }, absWorkingDir: root,
@@ -52,8 +56,12 @@ beforeAll(async () => {
     define: { "process.env.NODE_ENV": '"test"' },
   });
   script = bundle.outputFiles[0].text;
+  // The app's real stylesheet, for the geometry check.
+  const source = readFileSync(path.join(root, "client/src/index.css"), "utf8")
+    .replace('@import "./design/tokens.generated.css";', readFileSync(path.join(root, "client/src/design/tokens.generated.css"), "utf8"));
+  css = (await postcss([tailwindcss(config)]).process(source, { from: path.join(root, "client/src/index.css") })).css;
   browser = await chromium.launch({ headless: true });
-}, 30_000);
+}, 60_000);
 afterAll(async () => { await browser?.close(); });
 
 async function visit(page: Page, tagRequests: string[]) {
@@ -88,7 +96,7 @@ describe("analytics page views and events", () => {
     try {
       await page.goto("https://consent.test/reset-password?token=abc123&utm_source=mail");
       await page.addScriptTag({ content: script });
-      await banner(page).getByRole("button", { name: "Accept analytics" }).click();
+      await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
       await expect.poll(() => tagRequests.length).toBe(2);
       // The sanitised URL is set at config level too, so GA's automatic events
       // (scroll, session_start, form_start…) never carry the raw URL either.
@@ -108,7 +116,7 @@ describe("analytics page views and events", () => {
       const events = () => gtagCalls(page).then(calls => calls.filter(c => c[0] === "event" && c[1] !== "page_view"));
       await page.evaluate(() => (window as unknown as { __track: (n: string, p?: object) => void }).__track("sign_up", { method: "email" }));
       expect(await events()).toEqual([]);
-      await banner(page).getByRole("button", { name: "Accept analytics" }).click();
+      await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
       await expect.poll(() => tagRequests.length).toBe(2);
       await page.evaluate(() => {
         const track = (window as unknown as { __track: (n: string, p?: object) => void }).__track;
@@ -123,7 +131,7 @@ describe("analytics page views and events", () => {
     const { context, page, tagRequests } = await open();
     try {
       await visit(page, tagRequests);
-      await banner(page).getByRole("button", { name: "Accept analytics" }).click();
+      await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
       await expect.poll(() => pageViews(page)).toHaveLength(1);
       await page.getByRole("link", { name: "Pricing route", exact: true }).click();
       await page.waitForTimeout(1600);
@@ -141,7 +149,7 @@ describe("analytics page views and events", () => {
     const { context, page, tagRequests } = await open();
     try {
       await visit(page, tagRequests);
-      await banner(page).getByRole("button", { name: "Accept analytics" }).click();
+      await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
       await expect.poll(() => pageViews(page)).toHaveLength(1);
       await page.getByRole("link", { name: "Same title route", exact: true }).click();
       await expect.poll(() => pageViews(page)).toHaveLength(2);
@@ -158,7 +166,7 @@ describe("analytics page views and events", () => {
     const { context, page, tagRequests } = await open();
     try {
       await visit(page, tagRequests);
-      await banner(page).getByRole("button", { name: "Accept analytics" }).click();
+      await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
       await expect.poll(() => pageViews(page)).toHaveLength(1);
       await page.getByRole("button", { name: "Cookie settings" }).click();
       await banner(page).getByRole("button", { name: "Reject" }).click();
@@ -168,7 +176,7 @@ describe("analytics page views and events", () => {
       await page.waitForTimeout(400);
       expect(await pageViews(page)).toHaveLength(1);
       await page.getByRole("button", { name: "Cookie settings" }).click();
-      await banner(page).getByRole("button", { name: "Accept analytics" }).click();
+      await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
       await expect.poll(() => pageViews(page)).toHaveLength(2);
       expect(tagRequests).toHaveLength(2);
       expect(await page.evaluate(() => (window as unknown as Record<string, unknown>)["ga-disable-G-D5K9DSSFW2"])).toBe(false);
@@ -183,7 +191,7 @@ describe("analytics page views and events", () => {
         Storage.prototype.setItem = () => { throw new Error("blocked"); };
       });
       await visit(page, tagRequests);
-      await banner(page).getByRole("button", { name: "Accept analytics" }).click();
+      await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
       await expect.poll(() => pageViews(page)).toHaveLength(1);
       await page.getByRole("button", { name: "Cookie settings" }).click();
       await banner(page).getByRole("button", { name: "Reject" }).click();
@@ -198,7 +206,7 @@ describe("analytics page views and events", () => {
     const { context, page, tagRequests } = await open();
     try {
       await visit(page, tagRequests);
-      await banner(page).getByRole("button", { name: "Accept analytics" }).click();
+      await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
       await expect.poll(() => pageViews(page)).toHaveLength(1);
       const other = await context.newPage();
       await other.goto("https://consent.test/");
@@ -217,9 +225,9 @@ describe("cookie consent", () => {
     try {
       await visit(page, tagRequests);
       await expect(banner(page).isVisible()).resolves.toBe(true);
-      await expect(banner(page).getByRole("link", { name: "Cookie Policy" }).getAttribute("href")).resolves.toBe("/cookies");
+      await expect(banner(page).getByRole("link", { name: "Cookie policy" }).getAttribute("href")).resolves.toBe("/cookies");
       expect(tagRequests).toEqual([]);
-      await banner(page).getByRole("button", { name: "Accept analytics" }).click();
+      await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
       await expect.poll(() => tagRequests.length).toBe(2);
       expect(tagRequests.some(url => url.includes("gtag/js?id=G-D5K9DSSFW2"))).toBe(true);
       expect(tagRequests.some(url => url.includes("gtm.js?id=GTM-P4Z2QFPV"))).toBe(true);
@@ -255,7 +263,7 @@ describe("cookie consent", () => {
       await visit(page, tagRequests);
       expect(clarityRequests).toEqual([]);
       await expect(page.evaluate(() => typeof (window as unknown as { clarity?: unknown }).clarity)).resolves.toBe("undefined");
-      await banner(page).getByRole("button", { name: "Accept analytics" }).click();
+      await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
       await expect.poll(() => clarityRequests).toEqual(["https://www.clarity.ms/tag/z1pelaa8ib?ref=bwt"]);
       expect(await clarityCalls(page)).toEqual([["consentv2", { ad_Storage: "denied", analytics_Storage: "granted" }]]);
       await page.getByRole("button", { name: "Cookie settings" }).click();
@@ -272,11 +280,11 @@ describe("cookie consent", () => {
       await banner(page).getByRole("button", { name: "Reject" }).click();
       await page.getByRole("button", { name: "Cookie settings" }).click();
       await expect(banner(page).isVisible()).resolves.toBe(true);
-      await banner(page).getByRole("button", { name: "Accept analytics" }).click();
+      await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
       await expect.poll(() => tagRequests.length).toBe(2);
       // Accepting again must not load either script a second time.
       await page.getByRole("button", { name: "Cookie settings" }).click();
-      await banner(page).getByRole("button", { name: "Accept analytics" }).click();
+      await banner(page).getByRole("button", { name: "Accept", exact: true }).click();
       await page.waitForTimeout(200);
       expect(tagRequests).toHaveLength(2);
     } finally { await context.close(); }
@@ -287,6 +295,7 @@ describe("cookie consent", () => {
     try {
       await page.setViewportSize({ width: 390, height: 844 });
       await visit(page, tagRequests);
+      await page.addStyleTag({ content: css });
       const room = () => page.evaluate(() => ({
         state: document.body.dataset.cookieBanner ?? null,
         padding: parseFloat(getComputedStyle(document.body).paddingBottom),
@@ -295,6 +304,8 @@ describe("cookie consent", () => {
       const open = await room();
       expect(open.state).toBe("open");
       expect(open.padding).toBeGreaterThanOrEqual(open.banner);
+      // A thin bar: it once covered ~165px of a phone's first screen.
+      expect(open.banner).toBeLessThanOrEqual(80);
       await banner(page).getByRole("button", { name: "Reject" }).click();
       await expect.poll(room).toEqual({ state: null, padding: 0, banner: 0 });
     } finally { await context.close(); }

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useLocation } from "wouter";
+import { EASE_OUT, FAST, NORMAL } from "@/components/motion/tokens";
 
 interface RouteTransitionProps {
   /** Pages with the same key stay mounted across navigation (e.g. /sign-in/*). */
@@ -14,6 +15,10 @@ interface RouteTransitionProps {
   /** Render the routes for this location; pass it to <Switch location>. */
   children: (location: string) => ReactNode;
 }
+
+// Pages fade in over 180ms with a 4px rise; the page leaving fades out over 120ms without moving.
+const enter = { opacity: 1, y: 0, transition: { duration: NORMAL / 1000, ease: EASE_OUT } };
+const exit = { opacity: 0, transition: { duration: FAST / 1000, ease: EASE_OUT } };
 
 /**
  * The shared page enter/exit fade. The routes are rendered for the location they were
@@ -29,10 +34,9 @@ export function RouteTransition({ transitionKey, className, skipInitialAnimation
       <motion.div
         key={transitionKey(location)}
         className={className}
-        initial={shouldReduceMotion ? false : { opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={shouldReduceMotion ? undefined : { opacity: 0, y: -8 }}
-        transition={shouldReduceMotion ? { duration: 0 } : { duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+        initial={shouldReduceMotion ? false : { opacity: 0, y: 4 }}
+        animate={shouldReduceMotion ? { opacity: 1, y: 0, transition: { duration: 0 } } : enter}
+        exit={shouldReduceMotion ? undefined : exit}
       >
         {children(location)}
       </motion.div>

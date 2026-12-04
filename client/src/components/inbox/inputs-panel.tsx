@@ -26,13 +26,11 @@ function useCopy() {
   };
 }
 
-/** Phase 6: newsletter forwarding and save-from-any-page, in the "More connectors" panel. */
+/** Phase 6: newsletter forwarding and save-from-any-page, under "More ways to add stories" in the Sources panel. */
 export function InputsPanel() {
   const signedIn = useIsSignedIn();
   const inputs = useQuery(inputsQuery(signedIn));
   return <>
-    <p className="text-muted-foreground">LinkedIn is the focus today. Other platforms stay available in Settings and will return here later.</p>
-    <Button asChild variant="outline" className="w-full"><Link href="/dashboard/settings?tab=integrations">Open integrations</Link></Button>
     {inputs.isLoading ? <p className="text-xs text-muted-foreground">Loading inputs…</p>
       : inputs.isError || !inputs.data ? <div role="alert" className="rounded-md border p-3 text-xs">
           <p>Newsletter forwarding and saving from other pages could not be loaded.</p>
@@ -42,6 +40,8 @@ export function InputsPanel() {
           <ForwardNewsletters state={inputs.data} />
           <SaveFromAnyPage state={inputs.data} />
         </>}
+    <p className="text-xs text-muted-foreground">LinkedIn is the focus today. Other platforms stay available in Settings and will return here later.{" "}
+      <Link href="/dashboard/settings?tab=integrations" className="font-medium text-foreground underline underline-offset-2 hover:text-primary">Open integrations</Link></p>
   </>;
 }
 
@@ -67,7 +67,7 @@ function ForwardNewsletters({ state }: Readonly<{ state: InputsState }>) {
   const email = active ? address.email ?? revealed : null;
   const busy = create.isPending || rotate.isPending || turnOff.isPending;
 
-  return <section aria-labelledby="inputs-forward-heading" className="space-y-2 rounded-md border p-3" data-testid="section-forward-newsletters">
+  return <section aria-labelledby="inputs-forward-heading" className="space-y-2 rounded-card border border-border/70 p-3.5" data-testid="section-forward-newsletters">
     <h3 id="inputs-forward-heading" className="font-medium">Forward newsletters</h3>
     {!available ? <p className="text-xs text-muted-foreground" data-testid="text-forwarding-unavailable">Newsletter forwarding is coming soon.</p>
       : !active ? <>
@@ -157,7 +157,7 @@ function SaveFromAnyPage({ state }: Readonly<{ state: InputsState }>) {
     if (label.trim() && !atLimit && !create.isPending) create.mutate(label.trim());
   };
 
-  return <section aria-labelledby="inputs-capture-heading" className="space-y-2 rounded-md border p-3" data-testid="section-save-from-any-page">
+  return <section aria-labelledby="inputs-capture-heading" className="space-y-2 rounded-card border border-border/70 p-3.5" data-testid="section-save-from-any-page">
     <h3 id="inputs-capture-heading" className="font-medium">Save from any page</h3>
     <p className="text-xs text-muted-foreground">Save the page you are reading to your Shortlist with the browser extension or a bookmarklet. Selected text is kept as a note.</p>
     {created ? <NewKey created={created} onRevoke={() => revoke.mutate(created)} revoking={revoke.isPending} onDone={() => setCreated(null)} />

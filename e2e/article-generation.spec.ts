@@ -13,6 +13,8 @@ test.skip(!email || !password || !enabled, "Set E2E_TEST_EMAIL, E2E_TEST_PASSWOR
 test("generates a post from a large article across all four tones, each citing the source", async ({ page }) => {
   test.setTimeout(75_000); // real AI generation across 4 tones has run up to ~34s in practice
   await page.goto("/sign-in");
+  // The email form is folded under "Use email instead" (LinkedIn is the main sign-in).
+  await page.getByText("Use email instead", { exact: true }).click();
   const fields = page.locator("input");
   await fields.nth(0).fill(email!);
   await fields.nth(1).fill(password!);

@@ -1,138 +1,104 @@
-import { Link } from "wouter";
-import { Reveal } from "@/components/motion/reveal";
-import { fadeIn } from "@/lib/motion";
+import { Link, useLocation } from "wouter";
+import { NewsletterSignup } from "@/components/newsletter-signup";
 import { openCookieSettings } from "@/lib/analytics-consent";
+import { UNDERLINE_ON_HOVER } from "@/components/motion/tokens";
+
+type FooterLink = { href: string; label: string; testId?: string };
+
+// Every target here is crawled from every public page; keep them all when reshuffling.
+const columns: { title: string; links: FooterLink[] }[] = [
+  {
+    title: "Product",
+    links: [
+      { href: "/how-it-works", label: "How it works", testId: "link-footer-how-it-works" },
+      { href: "/pricing", label: "Pricing", testId: "link-footer-pricing" },
+      { href: "/compare", label: "Compare", testId: "link-footer-compare" },
+      { href: "/tools", label: "Free LinkedIn tools", testId: "link-footer-tools" },
+      { href: "/tools/linkedin-post-generator", label: "Free post generator", testId: "link-footer-post-generator" },
+    ],
+  },
+  {
+    title: "Explore",
+    links: [
+      { href: "/use-cases", label: "Use cases", testId: "link-footer-use-cases" },
+      { href: "/roles", label: "By role", testId: "link-footer-roles" },
+      { href: "/industries", label: "By industry", testId: "link-footer-industries" },
+      { href: "/blog", label: "Blog", testId: "link-footer-blog" },
+    ],
+  },
+  {
+    title: "Company",
+    links: [
+      { href: "/about", label: "About", testId: "link-footer-about" },
+      { href: "/contact", label: "Contact", testId: "link-footer-contact" },
+      { href: "/sitemap", label: "Sitemap" },
+    ],
+  },
+];
+
+const legalLinks: FooterLink[] = [
+  { href: "/privacy", label: "Privacy", testId: "link-footer-privacy" },
+  { href: "/terms", label: "Terms", testId: "link-footer-terms" },
+  { href: "/refund-policy", label: "Refund" },
+  { href: "/subscription-cancellation", label: "Cancellation" },
+  { href: "/cookies", label: "Cookie policy" },
+  { href: "/data-retention", label: "Data retention" },
+  { href: "/ai-data-processing", label: "AI data processing" },
+];
+
+const focusRing = "rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+const linkClass = `${focusRing} hover:text-foreground ${UNDERLINE_ON_HOVER}`;
 
 export function SiteFooter() {
+  // The newsletter page has its own sign-up form; don't repeat it underneath.
+  const [location] = useLocation();
   return (
-    <footer className="relative border-t border-border bg-card text-muted-foreground [&_a]:underline-offset-4 [&_a:hover]:underline [&_ul_a]:inline-block [&_ul_a]:py-1.5 [&_:focus-visible]:outline [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-ring [&_:focus-visible]:outline-offset-2">
-      <Reveal variants={fadeIn} className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-8">
-          <div className="col-span-2">
-            <Link href="/" className="flex items-center gap-2" data-testid="link-footer-logo">
-              <img src="/logo-mark.png" alt="" className="h-7 w-7 rounded-md" aria-hidden="true" />
-              <span className="text-lg font-bold text-foreground">TheSocialPundit</span>
-            </Link>
-            <p className="mt-4 font-serif italic text-foreground text-base">
-              Turn industry news into thought leadership.
-            </p>
-            <p className="mt-2 text-sm text-muted-foreground max-w-xs">
-              Find timely ideas, shape a credible point of view, and approve every post before it leaves your workspace.
-            </p>
+    <footer className="border-t border-border/70 bg-card text-muted-foreground">
+      <div className="mx-auto max-w-7xl px-4 pb-8 pt-14 sm:px-6 lg:px-8">
+        <div className="grid gap-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-16">
+          <div className="max-w-sm space-y-6">
+            <div className="space-y-3">
+              <Link href="/" className={`inline-flex items-center gap-2 ${focusRing}`} data-testid="link-footer-logo">
+                <img src="/logo-mark.png" alt="" className="h-7 w-7 rounded-md" aria-hidden="true" />
+                <span className="text-lg font-bold text-foreground">TheSocialPundit</span>
+              </Link>
+              <p className="text-sm">Your take on today's industry news.</p>
+            </div>
+            {location !== "/newsletter" && <NewsletterSignup source="footer" layout="inline" intro="One email a month. Posting ideas, no spam." />}
           </div>
-          
-          <div>
-            <h2 className="text-info text-xs font-bold uppercase tracking-wider mb-4">Product</h2>
-            <ul className="space-y-1 text-sm">
-              <li>
-                <Link href="/how-it-works" className="hover:text-primary transition-colors" data-testid="link-footer-how-it-works">
-                  How It Works
-                </Link>
-              </li>
-              <li>
-                <Link href="/use-cases" className="hover:text-primary transition-colors" data-testid="link-footer-use-cases">
-                  Use Cases
-                </Link>
-              </li>
-              <li>
-                <Link href="/roles" className="hover:text-primary transition-colors" data-testid="link-footer-roles">
-                  By Role
-                </Link>
-              </li>
-              <li>
-                <Link href="/industries" className="hover:text-primary transition-colors" data-testid="link-footer-industries">
-                  By Industry
-                </Link>
-              </li>
-              <li>
-                <Link href="/compare" className="hover:text-primary transition-colors" data-testid="link-footer-compare">
-                  Compare
-                </Link>
-              </li>
-              <li>
-                <Link href="/tools" className="hover:text-primary transition-colors" data-testid="link-footer-tools">
-                  Free LinkedIn Tools
-                </Link>
-              </li>
-              <li>
-                <Link href="/tools/linkedin-post-generator" className="hover:text-primary transition-colors" data-testid="link-footer-post-generator">
-                  Free Post Generator
-                </Link>
-              </li>
-              <li>
-                <Link href="/blog" className="hover:text-primary transition-colors" data-testid="link-footer-blog">
-                  Blog
-                </Link>
-              </li>
-              <li>
-                <Link href="/pricing" className="hover:text-primary transition-colors" data-testid="link-footer-pricing">
-                  Pricing
-                </Link>
-              </li>
-            </ul>
-          </div>
-          
-          <div>
-            <h2 className="text-info text-xs font-bold uppercase tracking-wider mb-4">Company</h2>
-            <ul className="space-y-1 text-sm">
-              <li>
-                <Link href="/about" className="hover:text-primary transition-colors" data-testid="link-footer-about">
-                  About
-                </Link>
-              </li>
-              <li>
-                <Link href="/contact" className="hover:text-primary transition-colors" data-testid="link-footer-contact">
-                  Contact
-                </Link>
-              </li>
-              <li>
-                <Link href="/sitemap" className="hover:text-primary transition-colors">
-                  Sitemap
-                </Link>
-              </li>
-            </ul>
-          </div>
-          
-          <div>
-            <h2 className="text-info text-xs font-bold uppercase tracking-wider mb-4">Legal</h2>
-            <ul className="space-y-1 text-sm">
-              <li>
-                <Link href="/privacy" className="hover:text-primary transition-colors" data-testid="link-footer-privacy">
-                  Privacy Policy
-                </Link>
-              </li>
-              <li>
-                <Link href="/terms" className="hover:text-primary transition-colors" data-testid="link-footer-terms">
-                  Terms of Service
-                </Link>
-              </li>
-              <li>
-                <Link href="/refund-policy" className="hover:text-primary transition-colors">Refund Policy</Link>
-              </li>
-              <li>
-                <Link href="/subscription-cancellation" className="hover:text-primary transition-colors">Cancellation</Link>
-              </li>
-              <li>
-                <Link href="/cookies" className="hover:text-primary transition-colors">Cookie Policy</Link>
-              </li>
-              <li>
-                <button type="button" onClick={openCookieSettings} className="inline-flex min-h-11 items-center text-left hover:text-primary hover:underline transition-colors" data-testid="button-footer-cookie-settings">Cookie settings</button>
-              </li>
-              <li>
-                <Link href="/data-retention" className="hover:text-primary transition-colors">Data Retention</Link>
-              </li>
-              <li>
-                <Link href="/ai-data-processing" className="hover:text-primary transition-colors">AI Data Processing</Link>
-              </li>
-            </ul>
-          </div>
+
+          <nav aria-label="Footer" className="grid grid-cols-2 gap-x-8 gap-y-10 sm:grid-cols-3">
+            {columns.map(column => (
+              <div key={column.title}>
+                <h2 className="font-heading text-[0.9375rem] font-semibold leading-6 text-foreground">{column.title}</h2>
+                <ul className="mt-3 text-sm">
+                  {column.links.map(link => (
+                    <li key={link.href}>
+                      <Link href={link.href} className={`inline-flex min-h-10 items-center ${linkClass}`} data-testid={link.testId}>{link.label}</Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </nav>
         </div>
-        
-        <div className="mt-12 pt-8 border-t border-border flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-muted-foreground">
-          <p data-testid="text-copyright">&copy; 2026 TheSocialPundit. All rights reserved.</p>
-          <p>Built for professionals, worldwide.</p>
+
+        <div className="mt-12 flex flex-col gap-3 border-t border-border/70 pt-6 text-[0.8125rem] leading-5 lg:flex-row lg:items-center lg:justify-between">
+          <nav aria-label="Legal">
+            <ul className="flex flex-wrap gap-x-4 gap-y-1">
+              {legalLinks.map(link => (
+                <li key={link.href}>
+                  <Link href={link.href} className={`inline-flex min-h-10 items-center lg:min-h-8 ${linkClass}`} data-testid={link.testId}>{link.label}</Link>
+                </li>
+              ))}
+              <li>
+                <button type="button" onClick={openCookieSettings} className={`inline-flex min-h-10 items-center lg:min-h-8 ${linkClass}`} data-testid="button-footer-cookie-settings">Cookie settings</button>
+              </li>
+            </ul>
+          </nav>
+          <p data-testid="text-copyright">&copy; 2026 TheSocialPundit</p>
         </div>
-      </Reveal>
+      </div>
     </footer>
   );
 }

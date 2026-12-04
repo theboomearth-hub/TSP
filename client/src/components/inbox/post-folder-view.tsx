@@ -18,13 +18,15 @@ import { cancelLinkedInSchedule, scheduleLabel } from "@/lib/linkedin-compose";
 import { canChangeSchedule, invalidatePublishingQueries, publishingStatus } from "@/lib/publishing";
 import { postsIn, type PostRow } from "@/lib/post-folders";
 import { cn } from "@/lib/utils";
-import type { PostFolder } from "@shared/inbox-view";
+import { FADE_IN, PANE_HEADER, PRESS, ROW_BASE, ROW_CHIP, SELECTED_ROW } from "@/components/inbox/shell-styles";
+import { PILL_ACTION, WorkspaceEmptyState } from "@/components/inbox/empty-state";
+import { inboxHref, type PostFolder } from "@shared/inbox-view";
 
 const FOLDERS: Record<PostFolder, { title: string; note: string; empty: string }> = {
-  drafts: { title: "Drafts", note: "Saved posts. Continue one in the composer and post it in one click.", empty: "No drafts. Press Compose, or draft your take on a story." },
-  scheduled: { title: "Scheduled", note: "Posts waiting to send to LinkedIn. Nothing posts before its time.", empty: "Nothing scheduled. Use the arrow next to Post to pick a time." },
-  posted: { title: "Posted", note: "Posts LinkedIn confirmed.", empty: "Nothing posted yet." },
-  outbox: { title: "Outbox", note: "Posts that weren't sent, or that LinkedIn didn't confirm. Nothing here is sent again until you choose.", empty: "Nothing needs attention." },
+  drafts: { title: "Drafts", note: "Saved posts. Continue one in the composer and post it in one click.", empty: "Write a post, or draft your take on a story." },
+  scheduled: { title: "Scheduled", note: "Posts waiting to send to LinkedIn. Nothing posts before its time.", empty: "Use the arrow next to Post to pick a time." },
+  posted: { title: "Posted", note: "Posts LinkedIn confirmed.", empty: "Posts you send to LinkedIn show up here with their status." },
+  outbox: { title: "Outbox", note: "Posts that weren't sent, or that LinkedIn didn't confirm. Nothing here is sent again until you choose.", empty: "Posts that weren't sent or confirmed would wait here." },
 };
 const PLATFORM_NAMES: Record<string, string> = { linkedin: "LinkedIn", twitter: "X", x: "X", facebook: "Facebook", instagram: "Instagram", threads: "Threads", bluesky: "Bluesky", mastodon: "Mastodon" };
 const platformName = (platform: string) => PLATFORM_NAMES[platform] ?? platform;
@@ -51,6 +53,7 @@ export function PostFolderView({ folder }: Readonly<{ folder: PostFolder }>) {
   const rows = useMemo(() => postsIn(all, folder, query), [all, folder, query]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [readingOpen, setReadingOpen] = useState(false);
+  const [paneFade, setPaneFade] = useState(true);
   useEffect(() => { setReadingOpen(false); setSelectedId(null); }, [folder]);
   const selected = rows.find(row => row.draft.id === selectedId) ?? null;
   useEffect(() => { if (!selected && rows.length) setSelectedId(rows[0].draft.id); }, [selected, rows]);
@@ -65,6 +68,7 @@ export function PostFolderView({ folder }: Readonly<{ folder: PostFolder }>) {
       const index = rows.findIndex(row => row.draft.id === selectedId);
       const next = rows[Math.max(0, Math.min(rows.length - 1, (index < 0 ? -1 : index) + (event.key === "j" ? 1 : -1)))];
       if (!next) return;
+      setPaneFade(false);
       setSelectedId(next.draft.id);
       setReadingOpen(true);
       requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-testid="row-post-${CSS.escape(next.draft.id)}"]`)?.focus());
@@ -77,51 +81,57 @@ export function PostFolderView({ folder }: Readonly<{ folder: PostFolder }>) {
   return (
     <main className="flex h-full min-h-0" aria-label={info.title}>
       <section aria-label={`${info.title} list`} data-inbox-list className={cn("min-h-0 min-w-0 flex-col border-r lg:flex lg:w-[min(46%,36rem)] lg:shrink-0", readingOpen ? "hidden" : "flex w-full")}>
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
-          <h2 className="text-sm font-semibold">{info.title}</h2>
-          <Link href="/dashboard/content" className="ml-2 text-xs font-medium text-primary hover:underline">All content</Link>
+        <div className={cn(PANE_HEADER, "gap-2 px-4")}>
+          <h2 className="font-heading text-sm font-semibold">{info.title}</h2>
+          <Link href="/dashboard/content" className="ml-2 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground">All content</Link>
           <span className="ml-auto text-xs tabular-nums text-muted-foreground" aria-live="polite">{loading ? "Loading…" : rows.length ? `1–${rows.length} of ${rows.length}` : "0"}</span>
         </div>
-        <p className="shrink-0 border-b px-4 py-2.5 text-xs text-muted-foreground">{info.note}</p>
+        <p className="shrink-0 border-b border-border/70 px-4 py-2.5 text-xs text-muted-foreground">{info.note}</p>
         {schedules.isError && <p role="alert" className="flex shrink-0 items-start gap-2 border-b bg-warning-subtle px-4 py-2 text-xs">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />Delivery status couldn’t be loaded, so these folders may be incomplete. Check Content before posting again.
         </p>}
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        {/* Another folder cross-fades its list in (120ms). */}
+        <div key={folder} className={cn("min-h-0 flex-1 overflow-y-auto", FADE_IN)}>
           {loading ? <div className="space-y-px" role="status" aria-label="Loading">{[0, 1, 2].map(index => <div key={index} className="space-y-2 border-b p-4"><Skeleton className="h-3 w-1/3" /><Skeleton className="h-4 w-4/5" /></div>)}</div>
             : drafts.isError ? <div role="alert" className="p-6 text-sm"><p className="font-medium">Your posts could not be loaded.</p><Button variant="outline" className="mt-3" onClick={() => void drafts.refetch()}>Try again</Button></div>
             : rows.length ? <ul aria-label={`${info.title} posts`}>{rows.map(row => {
                 const isSelected = row.draft.id === selected?.draft.id;
                 const status = row.schedule && folder !== "drafts" ? publishingStatus(row.schedule) : null;
-                return <li key={row.draft.id} className={cn("border-b", isSelected && "bg-primary/5 shadow-[inset_3px_0_0_hsl(var(--primary))]")}>
-                  <button type="button" onClick={() => { setSelectedId(row.draft.id); setReadingOpen(true); }} aria-current={isSelected ? "true" : undefined}
-                    className="block w-full px-4 py-2.5 text-left hover:bg-muted/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring" data-testid={`row-post-${row.draft.id}`}>
-                    <span className="flex items-baseline gap-2">
-                      <span className="min-w-0 flex-1 truncate text-sm">
-                        {folder === "drafts" ? <span className="font-medium text-destructive">Draft</span> : status ? <span className={cn("font-medium", status.key === "attention" ? "text-warning" : "text-muted-foreground")}>{status.label}</span> : null}
-                        {row.draft.platform !== "linkedin" && <span className="ml-2 rounded border px-1.5 text-[11px] font-medium">{platformName(row.draft.platform)}</span>}
-                      </span>
-                      <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">{listTime(row.at, folder)}</span>
+                return <li key={row.draft.id} className={cn(ROW_BASE, "border-b border-border/70", isSelected && SELECTED_ROW)}>
+                  <button type="button" onClick={() => { setPaneFade(true); setSelectedId(row.draft.id); setReadingOpen(true); }} aria-current={isSelected ? "true" : undefined}
+                    className="block w-full px-4 py-2.5 text-left transition-colors duration-fast ease-out hover:bg-muted/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring" data-testid={`row-post-${row.draft.id}`}>
+                    <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                      {folder === "drafts" ? <span className="font-medium">Draft</span> : status ? <span className={cn("min-w-0 truncate font-medium", status.key === "attention" && "text-warning")}>{status.label}</span> : null}
+                      <span className="flex-1" />
+                      {row.draft.platform !== "linkedin" && <span className={ROW_CHIP}>{platformName(row.draft.platform)}</span>}
+                      <span className="shrink-0 whitespace-nowrap tabular-nums">{listTime(row.at, folder)}</span>
                     </span>
                     <span className="mt-0.5 block truncate text-sm font-semibold">{firstLine(row.draft.content) || "(No text)"}</span>
                     <span className="mt-0.5 block truncate text-xs text-muted-foreground">{row.draft.content.trim().split(/\n+/).slice(1).join(" ")}</span>
                   </button>
                 </li>;
               })}</ul>
-            : <div className="flex flex-col items-center px-6 py-14 text-center">
-                <h3 className="text-base font-semibold">{query.trim() ? "No matching posts" : EMPTY_TITLES[folder]}</h3>
-                <p className="mt-1 max-w-sm text-sm text-muted-foreground">{query.trim() ? "Try another search." : info.empty}</p>
-              </div>}
+            : query.trim() ? <WorkspaceEmptyState vignette="search" heading="h3" title="No matching posts" body="Try another search." />
+            : <WorkspaceEmptyState vignette={folder} heading="h3" title={EMPTY_TITLES[folder]} body={info.empty} testId={`empty-${folder}`} action={<EmptyAction folder={folder} />} />}
         </div>
       </section>
       <section aria-label="Reading pane" className={cn("min-h-0 min-w-0 flex-1 flex-col lg:flex", readingOpen ? "flex" : "hidden")}>
-        {selected ? <PostPane key={selected.draft.id} row={selected} folder={folder} schedulesReady={schedules.isSuccess} onBack={() => setReadingOpen(false)} />
-          : <div className="m-auto max-w-sm px-6 text-center text-sm text-muted-foreground"><p className="font-medium text-foreground">{info.title}</p><p className="mt-1">{info.note}</p></div>}
+        {selected ? <PostPane key={selected.draft.id} fade={paneFade} row={selected} folder={folder} schedulesReady={schedules.isSuccess} onBack={() => setReadingOpen(false)} />
+          : rows.length ? <div className="m-auto max-w-sm px-6 text-center text-sm text-muted-foreground"><p className="font-heading font-medium text-foreground">{info.title}</p><p className="mt-1">{info.note}</p></div> : null}
       </section>
     </main>
   );
 }
 
-function PostPane({ row, folder, schedulesReady, onBack }: Readonly<{ row: PostRow; folder: PostFolder; schedulesReady: boolean; onBack: () => void }>) {
+/** The one thing to do next from an empty folder. */
+function EmptyAction({ folder }: Readonly<{ folder: PostFolder }>) {
+  const composer = useComposer();
+  if (folder === "drafts") return <Button className={PILL_ACTION} onClick={() => composer.openBlank()}><Pencil className="mr-1 h-4 w-4" aria-hidden="true" />Write a post</Button>;
+  const [href, label] = folder === "outbox" ? [inboxHref({ folder: "posted" }), "See what you posted"] : folder === "posted" ? [inboxHref({ folder: "drafts" }), "Open Drafts"] : [inboxHref({ folder: "drafts" }), "Schedule a draft"];
+  return <Button asChild variant="outline" className={cn(PILL_ACTION, "border-border")}><Link href={href}>{label}</Link></Button>;
+}
+
+function PostPane({ row, folder, schedulesReady, fade, onBack }: Readonly<{ row: PostRow; folder: PostFolder; schedulesReady: boolean; fade: boolean; onBack: () => void }>) {
   const composer = useComposer();
   const { toast } = useToast();
   const [working, setWorking] = useState(false);
@@ -149,37 +159,37 @@ function PostPane({ row, folder, schedulesReady, onBack }: Readonly<{ row: PostR
     : null;
 
   return <>
-    <div className="flex h-12 shrink-0 items-center gap-1 border-b px-2" aria-label="Post actions">
+    <div className={PANE_HEADER} aria-label="Post actions">
       <Button variant="ghost" size="icon" className="lg:hidden" aria-label="Back to list" onClick={onBack}><ArrowLeft className="h-4 w-4" aria-hidden="true" /></Button>
       <Button variant="ghost" size="icon" aria-label="Copy post text" title="Copy post text" onClick={() => void copy()}><Copy className="h-4 w-4" aria-hidden="true" /></Button>
       <Link href={contentHref(draft.id)} className="ml-auto inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground" data-testid={`link-content-${draft.id}`}>
         Open in Content<ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
       </Link>
     </div>
-    <article className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-7">
+    <article className={cn("min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-7", fade && FADE_IN)}>
       <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <span className="rounded border px-1.5 font-medium text-foreground">{platformName(draft.platform)}</span>{meta}
+        <span className={ROW_CHIP}>{platformName(draft.platform)}</span>{meta}
       </p>
       {folder === "outbox" && (checks.length
         ? checks.map(target => <DeliveryCheck key={target.id} draftId={draft.id} target={target} />)
-        : <div role="alert" className="mt-4 rounded-md border border-warning/40 bg-warning-subtle px-3 py-2 text-sm">
+        : <div role="alert" className="mt-4 rounded-card border border-warning/40 bg-warning-subtle px-4 py-3 text-sm">
           <p className="font-medium">{failedTarget ? "This post wasn't sent" : "This post needs a look"}</p>
           <p className="mt-1 text-muted-foreground">{failure ?? "It couldn't be confirmed."}</p>
           {failedTarget && <Button size="sm" className="mt-2" disabled={working} data-testid="button-outbox-retry"
             onClick={() => void run(async () => { await apiRequest("POST", `/api/drafts/${encodeURIComponent(draft.id)}/schedule/targets/${encodeURIComponent(failedTarget.id)}/retry`); },
               { title: "Sending again", description: "You'll see the result in Posted or Outbox." }, "Couldn't send it again")}>Try again</Button>}
         </div>)}
-      {status?.key === "simulated" && <p className="mt-4 rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">Demo only: publishing was in sandbox mode, so nothing was sent to LinkedIn.</p>}
-      <div className="mt-4 rounded-md border bg-background p-4">
+      {status?.key === "simulated" && <p className="mt-4 rounded-card border border-border/70 bg-muted/40 px-4 py-3 text-sm text-muted-foreground">Demo only: publishing was in sandbox mode, so nothing was sent to LinkedIn.</p>}
+      <div className="mt-4 rounded-card border border-border/70 bg-background p-4">
         <p className="whitespace-pre-wrap break-words text-sm leading-relaxed" data-testid="text-post-content">{draft.content}</p>
       </div>
-      <p className="mt-2 text-right text-[11px] tabular-nums text-muted-foreground">{draft.content.length.toLocaleString()} characters</p>
+      <p className="mt-2 text-right text-xs tabular-nums text-muted-foreground">{draft.content.length.toLocaleString()} characters</p>
       <div className="mt-4 flex flex-wrap gap-2">
         {folder === "drafts" && (linkedin
-          ? <Button onClick={() => composer.openDraft(draft)} data-testid="button-continue-draft"><Pencil className="mr-2 h-4 w-4" aria-hidden="true" />Continue in composer</Button>
-          : <Button asChild><Link href={contentHref(draft.id)}>Edit in Content</Link></Button>)}
+          ? <Button className={PILL_ACTION} onClick={() => composer.openDraft(draft)} data-testid="button-continue-draft"><Pencil className="mr-1 h-4 w-4" aria-hidden="true" />Continue in composer</Button>
+          : <Button asChild className={PILL_ACTION}><Link href={contentHref(draft.id)}>Edit in Content</Link></Button>)}
         {folder === "drafts" && <AlertDialog>
-          <AlertDialogTrigger asChild><Button variant="outline" disabled={working}><Trash2 className="mr-2 h-4 w-4" aria-hidden="true" />Discard draft</Button></AlertDialogTrigger>
+          <AlertDialogTrigger asChild><Button variant="outline" className="rounded-full border-border" disabled={working}><Trash2 className="mr-1 h-4 w-4" aria-hidden="true" />Discard draft</Button></AlertDialogTrigger>
           <AlertDialogContent>
             <AlertDialogHeader><AlertDialogTitle>Discard this draft?</AlertDialogTitle><AlertDialogDescription>It is deleted permanently. This can’t be undone.</AlertDialogDescription></AlertDialogHeader>
             <AlertDialogFooter><AlertDialogCancel>Keep draft</AlertDialogCancel>
@@ -187,13 +197,13 @@ function PostPane({ row, folder, schedulesReady, onBack }: Readonly<{ row: PostR
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>}
-        {folder === "scheduled" && schedulesReady && canChangeSchedule(schedule) && <Button variant="outline" disabled={working} data-testid="button-cancel-schedule"
+        {folder === "scheduled" && schedulesReady && canChangeSchedule(schedule) && <Button variant="outline" className="rounded-full border-border" disabled={working} data-testid="button-cancel-schedule"
           onClick={() => void run(() => cancelLinkedInSchedule(draft.id), { title: "Schedule cancelled", description: "Nothing was sent. The post is back in Drafts." }, "Couldn't cancel the schedule")}>
           <XCircle className="mr-2 h-4 w-4" aria-hidden="true" />Cancel schedule
         </Button>}
-        {folder === "scheduled" && <Button variant="outline" asChild><Link href="/dashboard/calendar"><CalendarDays className="mr-2 h-4 w-4" aria-hidden="true" />Open Calendar</Link></Button>}
+        {folder === "scheduled" && <Button variant="outline" className="rounded-full border-border" asChild><Link href="/dashboard/calendar"><CalendarDays className="mr-1 h-4 w-4" aria-hidden="true" />Open Calendar</Link></Button>}
 
-        {folder === "posted" && <Button variant="outline" onClick={() => void copy()}><Copy className="mr-2 h-4 w-4" aria-hidden="true" />Copy text</Button>}
+        {folder === "posted" && <Button variant="outline" className="rounded-full border-border" onClick={() => void copy()}><Copy className="mr-1 h-4 w-4" aria-hidden="true" />Copy text</Button>}
       </div>
       {folder === "scheduled" && schedulesReady && !canChangeSchedule(schedule) && <p className="mt-3 text-xs text-muted-foreground">This post is already sending, so it can’t be cancelled here. Check its status in Content.</p>}
     </article>

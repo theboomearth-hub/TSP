@@ -22,6 +22,7 @@ import { DecorativeIcons } from "@/components/decorative-icons";
 import { RouteTransition } from "@/components/route-transition";
 import { CookieConsent } from "@/components/cookie-consent";
 import { rememberReturnTo, takeReturnTo } from "@/lib/return-to";
+import { forgetPendingFocus } from "@/lib/pending-focus";
 import { SignInPage, SignUpPage, VerifyEmailPage } from "@/pages/auth";
 import { bootedFromPrerender, PrerenderHandoff } from "@/lib/prerender";
 import { beginAnalyticsNavigation } from "@/lib/analytics-consent";
@@ -101,6 +102,11 @@ function AppRoutes() {
   useEffect(() => {
     if (setupResultPath !== null && location !== setupResultPath) setSetupResultPath(null);
   }, [location, setupResultPath]);
+
+  // A home-page "What do you do?" sentence only starts setup. Setup is already done here, so drop it.
+  useEffect(() => {
+    if (gate === "dashboard") forgetPendingFocus();
+  }, [gate]);
 
   // Redirects run in an effect. The old code called setLocation() in the render
   // body, which React warns about and which duplicated an existing effect.

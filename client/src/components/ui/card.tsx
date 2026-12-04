@@ -24,7 +24,7 @@ const Card = React.forwardRef<
       ref={ref}
       data-density={density}
       className={cn(
-        "shadcn-card min-w-0 rounded-[var(--radius)] border border-card-border bg-card text-card-foreground shadow-sm",
+        "shadcn-card min-w-0 rounded-[var(--radius)] border border-card-border bg-card text-card-foreground",
         className
       )}
       {...props}

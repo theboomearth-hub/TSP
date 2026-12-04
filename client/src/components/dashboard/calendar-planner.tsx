@@ -35,7 +35,7 @@ function SuggestionGhost({ suggestion, timeZone, focusable }: Readonly<{ suggest
   const time = useId();
   return <Link href={planDraftHref(suggestion.key)} draggable={false} tabIndex={focusable ? 0 : -1} aria-label={suggestionLabel(suggestion)} aria-describedby={time}
     title={`${suggestion.title}. Open your plan to draft it.`} data-calendar-suggestion={suggestion.key}
-    className="block min-w-0 rounded-md border border-dashed border-muted-foreground/40 px-1.5 py-1 text-left text-xs text-muted-foreground outline-none transition-colors hover:border-primary/60 hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring">
+    className="block min-w-0 rounded-md border border-dashed border-muted-foreground/40 px-1.5 py-1 text-left text-xs text-muted-foreground outline-none transition-colors duration-fast ease-out hover:border-primary/60 hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring motion-safe:animate-in motion-safe:fade-in-0 [animation-duration:var(--motion-normal)]">
     <span className="flex min-w-0 flex-wrap items-center gap-1"><Lightbulb className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="font-medium">Suggested</span><span id={time} className="[overflow-wrap:anywhere]">{formatCalendarTime(suggestion.at, timeZone)}</span></span>
     <span className="mt-0.5 block truncate">{suggestion.title}</span>
   </Link>;
@@ -45,7 +45,7 @@ function SuggestionGhost({ suggestion, timeZone, focusable }: Readonly<{ suggest
 export function SuggestionCard({ suggestion, timeZone }: Readonly<{ suggestion: CalendarSuggestion; timeZone: string }>) {
   const details = useId();
   return <Link href={planDraftHref(suggestion.key)} aria-label={suggestionLabel(suggestion)} aria-describedby={details} data-calendar-suggestion={suggestion.key}
-    className="block min-w-0 rounded-md border border-dashed border-muted-foreground/40 bg-muted/20 p-3 text-sm text-muted-foreground outline-none transition-colors hover:border-primary/60 hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring">
+    className="block min-w-0 rounded-md border border-dashed border-muted-foreground/40 bg-muted/20 p-3 text-sm text-muted-foreground outline-none transition-colors duration-fast ease-out hover:border-primary/60 hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring motion-safe:animate-in motion-safe:fade-in-0 [animation-duration:var(--motion-normal)]">
     <span className="flex flex-wrap items-center justify-between gap-2">
       <span className="inline-flex items-center gap-1 rounded border border-dashed border-muted-foreground/40 px-1.5 text-[11px] font-medium"><Lightbulb className="h-3 w-3 shrink-0" aria-hidden="true" />Suggested</span>
       <span className="flex items-center gap-1 text-xs"><Clock className="h-3 w-3 shrink-0" aria-hidden="true" />{formatCalendarTime(suggestion.at, timeZone)}</span>
@@ -118,7 +118,7 @@ export function CalendarGrid({ days, selectedDay, todayKey, timeZone, week, item
                 const Icon = platform.icon;
                 return <article key={item.id} draggable={canChangeSchedule(item)} onDragStart={event => {
                   event.dataTransfer.setData("text/plain", item.id); event.dataTransfer.effectAllowed = "move"; onDragStart(item);
-                }} onDragEnd={onDragEnd} className={`min-w-0 rounded-md ${status.className} ${item.draftId === linkedDraftId ? "ring-2 ring-primary" : ""}`}>
+                }} onDragEnd={onDragEnd} className={`min-w-0 rounded-md motion-safe:animate-in motion-safe:fade-in-0 [animation-duration:var(--motion-normal)] ${status.className} ${item.draftId === linkedDraftId ? "ring-2 ring-primary" : ""}`}>
                   <button type="button" tabIndex={-1} onClick={() => onSelect(day, true)} title={item.draft?.content}
                     aria-label={`${formatCalendarTime(item.scheduledPublishAt, timeZone)}, ${platform.label}, ${status.label}: ${item.draft?.content ?? "Scheduled draft"}`}
                     className="block w-full min-w-0 rounded-md px-1.5 py-1 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring">

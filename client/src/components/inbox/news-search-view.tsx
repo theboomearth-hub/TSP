@@ -14,11 +14,12 @@ import {
   type NewsSearchResponse, type NewsSearchResult,
 } from "@/lib/news-search-queries";
 import { cn } from "@/lib/utils";
+import { FADE_IN, PANE_HEADER, PRESS, ROW_BASE, ROW_CHIP, SELECTED_ROW } from "@/components/inbox/shell-styles";
+import { PILL_ACTION, WorkspaceEmptyState } from "@/components/inbox/empty-state";
 import { hasSearchTerms, newsQueryChips, parseNewsQuery } from "@shared/news-search";
 import { trackInbox } from "@/lib/inbox-analytics";
 
 const message = (error: unknown, fallback = "Try again.") => error instanceof Error && error.message ? error.message : fallback;
-const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map(word => word[0]?.toUpperCase()).join("") || "?";
 const quoted = (text: string) => `\u201c${text}\u201d`;
 /** Not yet yours, or marked not relevant earlier: saving moves it to the Shortlist. */
 const canSave = (row: NewsSearchResult) => !row.inInbox || row.inInbox.status === "dismissed";
@@ -55,6 +56,8 @@ export function NewsSearchView({ query, savedId }: Readonly<{ query: string; sav
   const rows = useMemo(() => search.data?.results ?? [], [search.data]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [readingOpen, setReadingOpen] = useState(false);
+  // A clicked result fades in (120ms); j/k shows it at once.
+  const [paneFade, setPaneFade] = useState(true);
   const [saving, setSaving] = useState<ReadonlySet<string>>(() => new Set());
   const [followBusy, setFollowBusy] = useState(false);
   const selected = rows.find(row => row.id === selectedId) ?? null;
@@ -125,6 +128,7 @@ export function NewsSearchView({ query, savedId }: Readonly<{ query: string; sav
       const index = rows.findIndex(row => row.id === selectedId);
       const next = rows[Math.max(0, Math.min(rows.length - 1, (index < 0 ? -1 : index) + (event.key === "j" ? 1 : -1)))];
       if (!next) return;
+      setPaneFade(false);
       setSelectedId(next.id);
       setReadingOpen(true);
       requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-testid="row-news-${CSS.escape(next.id)}"]`)?.focus());
@@ -138,18 +142,18 @@ export function NewsSearchView({ query, savedId }: Readonly<{ query: string; sav
   const heading = parsed.normalized || query;
 
   return (
-    <main className="flex h-full min-h-0" aria-label="News search">
+    <main className={cn("flex h-full min-h-0", FADE_IN)} aria-label="News search">
       <section aria-label="News results" data-inbox-list className={cn("min-h-0 min-w-0 flex-col border-r lg:flex lg:w-[min(46%,36rem)] lg:shrink-0", readingOpen ? "hidden" : "flex w-full")}>
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b pl-4 pr-2">
-          <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={heading}>News: {heading}</h2>
-          {searchable && <Button variant={followed ? "secondary" : "outline"} size="sm" className="h-8 shrink-0 gap-1.5 px-2.5 text-xs" aria-pressed={Boolean(followed)}
+        <div className={cn(PANE_HEADER, "gap-2 pl-4")}>
+          <h2 className="min-w-0 flex-1 truncate font-heading text-sm font-semibold" title={heading}>News: {heading}</h2>
+          {searchable && <Button variant={followed ? "secondary" : "outline"} size="sm" className={cn("h-8 shrink-0 gap-1.5 rounded-full px-3 text-xs", !followed && "border-border")} aria-pressed={Boolean(followed)}
             disabled={followBusy || saved.isLoading} onClick={() => void toggleFollow()} data-testid="button-follow-search">
             {followed ? <BellRing className="h-3.5 w-3.5" aria-hidden="true" /> : <BellPlus className="h-3.5 w-3.5" aria-hidden="true" />}
             {followed ? "Following" : "Follow this search"}
           </Button>}
           <span className="shrink-0 text-xs tabular-nums text-muted-foreground" aria-live="polite">{search.isLoading ? "Searching…" : rows.length ? `1–${rows.length} of ${rows.length}` : "0"}</span>
         </div>
-        {(chips.length > 0 || parsed.warnings.length > 0 || (failedProviders.length > 0 && !allFailed)) && <div className="shrink-0 space-y-2 border-b px-4 py-2.5 text-xs">
+        {(chips.length > 0 || parsed.warnings.length > 0 || (failedProviders.length > 0 && !allFailed)) && <div className="shrink-0 space-y-2 border-b border-border/70 px-4 py-2.5 text-xs">
           {chips.length > 0 && <ul className="flex flex-wrap gap-1.5" aria-label="Search operators used">
             {chips.map(chip => <li key={chip.label} className={cn("rounded border px-1.5 py-0.5 font-medium", chip.kind === "exclude" && "border-dashed")}>{chip.label}</li>)}
           </ul>}
@@ -169,13 +173,14 @@ export function NewsSearchView({ query, savedId }: Readonly<{ query: string; sav
               </div>
             : rows.length ? <ul aria-label="News stories">{rows.map(row => {
                 const isSelected = row.id === selected?.id;
-                return <li key={row.id} className={cn("border-b", isSelected && "bg-primary/5 shadow-[inset_3px_0_0_hsl(var(--primary))]")}>
-                  <button type="button" onClick={() => { setSelectedId(row.id); setReadingOpen(true); }} aria-current={isSelected ? "true" : undefined}
-                    className="block w-full px-4 py-2.5 text-left hover:bg-muted/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring" data-testid={`row-news-${row.id}`}>
-                    <span className="flex items-baseline gap-2">
-                      <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{row.source}{row.alsoCoveredBy.length > 0 && <span className="text-xs"> +{row.alsoCoveredBy.length} more</span>}</span>
-                      {row.inInbox && <span className="shrink-0 rounded bg-primary/10 px-1.5 text-[11px] font-semibold text-primary">{inboxStateLabel(row.inInbox.status)}</span>}
-                      <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">{listTime(row.publishedAt)}</span>
+                return <li key={row.id} className={cn(ROW_BASE, "border-b border-border/70", isSelected && SELECTED_ROW)}>
+                  <button type="button" onClick={() => { setPaneFade(true); setSelectedId(row.id); setReadingOpen(true); }} aria-current={isSelected ? "true" : undefined}
+                    className="block w-full px-4 py-2.5 text-left transition-colors duration-fast ease-out hover:bg-muted/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring" data-testid={`row-news-${row.id}`}>
+                    <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                      <span className="min-w-0 truncate">{row.source}{row.alsoCoveredBy.length > 0 && <> +{row.alsoCoveredBy.length} more</>}</span>
+                      <span className="flex-1" />
+                      {row.inInbox && <span className={ROW_CHIP}>{inboxStateLabel(row.inInbox.status)}</span>}
+                      <span className="shrink-0 whitespace-nowrap tabular-nums">{listTime(row.publishedAt)}</span>
                     </span>
                     <span className="mt-0.5 block truncate text-sm font-semibold">{row.title}</span>
                     {row.snippet && <span className="mt-0.5 block truncate text-xs text-muted-foreground">{row.snippet}</span>}
@@ -186,7 +191,7 @@ export function NewsSearchView({ query, savedId }: Readonly<{ query: string; sav
         </div>
       </section>
       <section aria-label="Reading pane" className={cn("min-h-0 min-w-0 flex-1 flex-col lg:flex", readingOpen ? "flex" : "hidden")}>
-        {selected ? <ResultPane key={selected.id} row={selected} saving={saving.has(selected.id)} onBack={() => setReadingOpen(false)} onSave={() => void save(selected)} onDraft={() => void draft(selected)} />
+        {selected ? <ResultPane key={selected.id} fade={paneFade} row={selected} saving={saving.has(selected.id)} onBack={() => setReadingOpen(false)} onSave={() => void save(selected)} onDraft={() => void draft(selected)} />
           : <div className="m-auto max-w-sm px-6 text-center text-sm text-muted-foreground">
               <p className="font-medium text-foreground">Search the news</p>
               <p className="mt-1">Open a story to read it, save it to your Shortlist or draft your take.</p>
@@ -197,17 +202,14 @@ export function NewsSearchView({ query, savedId }: Readonly<{ query: string; sav
 }
 
 function EmptyResults({ title, body, tips = false }: Readonly<{ title: string; body: string; tips?: boolean }>) {
-  return <div className="flex flex-col items-center px-6 py-12 text-center">
-    <h3 className="text-base font-semibold">{title}</h3>
-    <p className="mt-1 max-w-sm text-sm text-muted-foreground">{body}</p>
-    {tips && <div className="mt-5 w-full max-w-xs rounded-md border p-3 text-left"><p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Search tips</p><SearchOperatorsList /></div>}
-  </div>;
+  return <WorkspaceEmptyState vignette="search" heading="h3" title={title} body={body}
+    secondary={tips ? <div className="mt-2 w-full max-w-xs rounded-card border border-border/70 p-3.5 text-left"><p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Search tips</p><SearchOperatorsList /></div> : undefined} />;
 }
 
-function ResultPane({ row, saving, onBack, onSave, onDraft }: Readonly<{ row: NewsSearchResult; saving: boolean; onBack: () => void; onSave: () => void; onDraft: () => void }>) {
+function ResultPane({ row, saving, fade, onBack, onSave, onDraft }: Readonly<{ row: NewsSearchResult; saving: boolean; fade: boolean; onBack: () => void; onSave: () => void; onDraft: () => void }>) {
   const state = row.inInbox && !canSave(row) ? inboxStateLabel(row.inInbox.status) : null;
   return <>
-    <div className="flex h-12 shrink-0 items-center gap-1 border-b px-2" aria-label="Story actions">
+    <div className={PANE_HEADER} aria-label="Story actions">
       <Button variant="ghost" size="icon" className="lg:hidden" aria-label="Back to results" onClick={onBack}><ArrowLeft className="h-4 w-4" aria-hidden="true" /></Button>
       <Button variant="ghost" size="icon" aria-label={state ?? "Save to Shortlist"} title={state ?? "Save to Shortlist (s)"} disabled={Boolean(state) || saving} onClick={onSave}>
         <Star className={cn("h-4 w-4", row.inInbox?.status === "saved" && "fill-warning text-warning")} aria-hidden="true" />
@@ -216,17 +218,15 @@ function ResultPane({ row, saving, onBack, onSave, onDraft }: Readonly<{ row: Ne
         Open original<span className="sr-only"> (opens in a new tab)</span><ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
       </a>
     </div>
-    <article className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-7">
-      <h2 className="break-words text-xl font-semibold leading-snug" data-testid={`text-news-headline-${row.id}`}>{row.title}</h2>
-      {row.matchedTerms.length > 0 && <p className="mt-2 flex flex-wrap gap-1.5" aria-label="Matched words">{row.matchedTerms.slice(0, 6).map(term => <span key={term} className="rounded border px-1.5 text-[11px] font-medium">{term}</span>)}</p>}
-      <div className="mt-4 flex items-start gap-3">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold" aria-hidden="true">{initials(row.source)}</span>
-        <div className="min-w-0 flex-1">
-          <p className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm"><span className="font-semibold">{row.source}</span><span className="text-xs text-muted-foreground">{publishedLabel(row.publishedAt)}</span></p>
-          {row.snippet ? <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground/90">{row.snippet}</p>
-            : <p className="mt-2 text-sm text-muted-foreground">No preview from the source. Open the original to read it.</p>}
-        </div>
-      </div>
+    <article className={cn("min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-7", fade && FADE_IN)}>
+      <h2 className="break-words font-heading text-xl font-semibold leading-snug tracking-tight" data-testid={`text-news-headline-${row.id}`}>{row.title}</h2>
+      {/* One meta line: source, date and the first matched word (all of them on hover). */}
+      <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+        <span className="font-semibold text-foreground">{row.source}</span><span aria-hidden="true">·</span><span>{publishedLabel(row.publishedAt)}</span>
+        {row.matchedTerms[0] && <span className={ROW_CHIP} title={row.matchedTerms.length > 1 ? `Matched: ${row.matchedTerms.join(", ")}` : "Matched word"}>{row.matchedTerms[0]}</span>}
+      </p>
+      {row.snippet ? <p className="mt-4 whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground/90">{row.snippet}</p>
+        : <p className="mt-4 text-sm text-muted-foreground">No preview from the source. Open the original to read it.</p>}
       {row.alsoCoveredBy.length > 0 && <section className="mt-5" aria-label="Also covered by">
         <h3 className="text-sm font-semibold">Also covered by</h3>
         <ul className="mt-1">{row.alsoCoveredBy.map(entry => <li key={entry.url}>
@@ -236,12 +236,12 @@ function ResultPane({ row, saving, onBack, onSave, onDraft }: Readonly<{ row: Ne
         </li>)}</ul>
       </section>}
       <div className="mt-5 flex flex-wrap gap-2">
-        <Button onClick={onDraft} disabled={saving} data-testid={`button-news-draft-${row.id}`}><Reply className="mr-2 h-4 w-4" aria-hidden="true" />Draft my take</Button>
-        {state ? <span className="inline-flex h-10 items-center gap-1.5 rounded-md border bg-muted/40 px-3 text-sm" role="status" data-testid={`text-news-state-${row.id}`}>
+        <Button className={PILL_ACTION} onClick={onDraft} disabled={saving} data-testid={`button-news-draft-${row.id}`}><Reply className="mr-1 h-4 w-4" aria-hidden="true" />Draft my take</Button>
+        {state ? <span className="inline-flex h-10 items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-4 text-sm" role="status" data-testid={`text-news-state-${row.id}`}>
             <Star className={cn("h-4 w-4", row.inInbox?.status === "saved" && "fill-warning text-warning")} aria-hidden="true" />{state}
           </span>
-          : <Button variant="outline" onClick={onSave} disabled={saving} data-testid={`button-news-save-${row.id}`}><Star className="mr-2 h-4 w-4" aria-hidden="true" />{saving ? "Saving…" : "Save to Shortlist"}</Button>}
-        <Button variant="outline" asChild><a href={row.url} target="_blank" rel="noopener noreferrer"><ExternalLink className="mr-2 h-4 w-4" aria-hidden="true" />Open original<span className="sr-only"> (opens in a new tab)</span></a></Button>
+          : <Button variant="outline" className="rounded-full border-border" onClick={onSave} disabled={saving} data-testid={`button-news-save-${row.id}`}><Star className="mr-2 h-4 w-4" aria-hidden="true" />{saving ? "Saving…" : "Save to Shortlist"}</Button>}
+        <Button variant="outline" className="rounded-full border-border" asChild><a href={row.url} target="_blank" rel="noopener noreferrer"><ExternalLink className="mr-2 h-4 w-4" aria-hidden="true" />Open original<span className="sr-only"> (opens in a new tab)</span></a></Button>
       </div>
       {row.inInbox?.status === "dismissed" && <p className="mt-3 text-xs text-muted-foreground">You marked this story not relevant earlier. Saving moves it to your Shortlist.</p>}
       <p className="mt-4 text-xs text-muted-foreground">Found by keyword search. Relevance to your topics hasn’t been scored.</p>

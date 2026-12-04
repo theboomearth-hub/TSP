@@ -193,9 +193,14 @@ function HelpItem({ section, phase, close }: Readonly<{ section: HelpSection; ph
   </AccordionItem>;
 }
 
-export function HelpButton() {
+/** `iconOnly` is the Inbox's quiet top-bar icon; there "?" lists keyboard shortcuts, so the tooltip leaves it out. */
+export function HelpButton({ iconOnly = false }: Readonly<{ iconOnly?: boolean }>) {
   const help = useHelp();
   if (!help) return null;
+  if (iconOnly) return <Button variant="ghost" size="icon" className="rounded-full text-muted-foreground hover:text-foreground" onClick={() => help.openHelp()}
+    aria-haspopup="dialog" aria-expanded={help.isOpen} aria-label="Help" title="Help" data-testid="button-navbar-help">
+    <CircleHelp aria-hidden="true" className="h-5 w-5" />
+  </Button>;
   return <Button variant="ghost" size="sm" onClick={() => help.openHelp()} aria-haspopup="dialog" aria-expanded={help.isOpen}
     title="Help (?)" data-testid="button-navbar-help">
     <CircleHelp aria-hidden="true" className="h-4 w-4" /><span className="hidden sm:inline">Help</span><span className="sr-only sm:hidden">Help</span>
