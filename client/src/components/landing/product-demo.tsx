@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CalendarCheck, Check, Compass, FileText, Link2, Linkedin, PenLine, RotateCcw, Settings, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PRESS } from "@/components/motion/tokens";
@@ -19,13 +19,23 @@ const MILESTONES = [0, 800, 1000, 1200, 1400, 1700, 2000, 2300, 2600];
 const FINAL = MILESTONES.length;
 
 const reducedMotion = () => typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+/** Set before first paint by client/index.html when the demo will play; see index.css. */
+const PREP_ATTRIBUTE = "data-demo-prep";
 
 function useWalkthrough(autoPlay: boolean) {
   const target = useRef<HTMLDivElement>(null);
-  // The server renders the opening frame; the browser jumps to the end when motion is reduced or autoplay is off.
-  const [step, setStep] = useState(() => (typeof window !== "undefined" && (reducedMotion() || !autoPlay) ? FINAL : 0));
+  // Prerendered HTML shows the finished frame (for crawlers and visitors without JavaScript), and the first
+  // client render matches it for hydration. When the demo will play, it switches to the opening frame before
+  // the browser paints; until then index.html's pre-paint flag shows that frame with CSS, so it never flashes.
+  const [step, setStep] = useState(FINAL);
   const [instant, setInstant] = useState(false);
   const timers = useRef<number[]>([]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (autoPlay && !reducedMotion() && typeof IntersectionObserver !== "undefined") { setInstant(true); setStep(0); }
+    document.documentElement.removeAttribute(PREP_ATTRIBUTE);
+  }, [autoPlay]);
 
   const play = useCallback(() => {
     timers.current.forEach(clearTimeout);
@@ -41,8 +51,7 @@ function useWalkthrough(autoPlay: boolean) {
 
   useEffect(() => {
     const element = target.current;
-    if (!autoPlay || reducedMotion() || !element) return;
-    if (typeof IntersectionObserver === "undefined") { setStep(FINAL); return; }
+    if (!autoPlay || reducedMotion() || !element || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(entries => {
       if (!entries.some(entry => entry.isIntersecting)) return;
       observer.disconnect();
@@ -144,7 +153,7 @@ export function ProductDemo({ autoPlay = true, windowTestId = "product-demo", cl
                   <li key={story.title} className={cn("relative rounded-md px-4 py-3", index === 2 && "hidden sm:block")}>
                     {/* The highlight is its own layer, so only its opacity animates. */}
                     {index === 0 && (
-                      <span className={cn("absolute inset-0 rounded-md border border-primary/20 bg-card", appear(lit, instant))} aria-hidden="true">
+                      <span data-demo-later="" className={cn("absolute inset-0 rounded-md border border-primary/20 bg-card", appear(lit, instant))} aria-hidden="true">
                         <span className="absolute inset-y-3 left-0 w-[3px] rounded-full bg-primary" />
                       </span>
                     )}
@@ -152,7 +161,7 @@ export function ProductDemo({ autoPlay = true, windowTestId = "product-demo", cl
                       <p className={SMALL}>{story.outlet} · {story.time}</p>
                       <p className="mt-0.5 text-[0.9375rem] font-medium leading-snug text-foreground">{story.title}</p>
                       {index === 0 && (
-                        <p className={cn(UI_PILL, "mt-2 bg-info-subtle text-info", appear(lit, instant))}>
+                        <p data-demo-later="" className={cn(UI_PILL, "mt-2 bg-info-subtle text-info", appear(lit, instant))}>
                           <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />{demo.fits}
                         </p>
                       )}
@@ -168,27 +177,27 @@ export function ProductDemo({ autoPlay = true, windowTestId = "product-demo", cl
             <div className="flex items-center gap-3">
               <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-primary/10 text-sm font-semibold text-primary" aria-hidden="true">Y</span>
               <p className="text-sm font-semibold text-foreground">{demo.draftTitle}</p>
-              <span className={cn(UI_PILL, "border border-primary/30 bg-accent font-medium text-accent-foreground", show(2))}>{demo.tone}</span>
+              <span data-demo-later="" className={cn(UI_PILL, "border border-primary/30 bg-accent font-medium text-accent-foreground", show(2))}>{demo.tone}</span>
               <Linkedin className="ml-auto h-5 w-5 shrink-0 text-brand-linkedin" aria-hidden="true" />
             </div>
 
             {/* Lines and their placeholders share one cell, so filling in never moves anything. */}
             <div className="mt-5 grid">
-              <div className={cn("col-start-1 row-start-1 space-y-3 pt-1.5 transition-opacity duration-[240ms] ease-out motion-reduce:transition-none", instant && "transition-none", step >= 3 ? "opacity-0" : "opacity-100")} aria-hidden="true">
+              <div data-demo-early="" className={cn("col-start-1 row-start-1 space-y-3 pt-1.5 transition-opacity duration-[240ms] ease-out motion-reduce:transition-none", instant && "transition-none", step >= 3 ? "opacity-0" : "opacity-100")} aria-hidden="true">
                 {["w-full", "w-11/12", "w-full", "w-3/4", "w-5/6"].map((width, index) => <div key={index} className={cn("h-2.5 rounded-full bg-muted", width)} />)}
               </div>
               <div className="col-start-1 row-start-1 space-y-3">
                 {demo.draft.map((line, index) => (
-                  <p key={line} className={cn("text-[0.9375rem] leading-relaxed text-foreground", show(3 + index))}>{line}</p>
+                  <p key={line} data-demo-later="" className={cn("text-[0.9375rem] leading-relaxed text-foreground", show(3 + index))}>{line}</p>
                 ))}
               </div>
             </div>
 
             <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 md:mb-6">
-              <span className={cn(UI_PILL, "bg-muted text-foreground", popIn(6))}>
+              <span data-demo-later="" className={cn(UI_PILL, "bg-muted text-foreground", popIn(6))}>
                 <Link2 className="h-3.5 w-3.5" aria-hidden="true" />{demo.source}
               </span>
-              <span className={cn("inline-flex items-center gap-1.5 text-[0.8125rem] text-muted-foreground", show(6))}>
+              <span data-demo-later="" className={cn("inline-flex items-center gap-1.5 text-[0.8125rem] text-muted-foreground", show(6))}>
                 <Check className="h-4 w-4 text-success" aria-hidden="true" />{demo.checked}
               </span>
             </div>
@@ -196,18 +205,18 @@ export function ProductDemo({ autoPlay = true, windowTestId = "product-demo", cl
             <div className="mt-5 flex flex-wrap items-center gap-3 border-t pt-4 md:mt-auto">
               {/* On phones the chip takes its own row and the buttons stay together on the right. */}
               <span className="basis-full sm:basis-auto">
-                <span className={cn(UI_PILL, "bg-success-subtle py-1 text-success", popIn(9))}>
+                <span data-demo-later="" className={cn(UI_PILL, "bg-success-subtle py-1 text-success", popIn(9))}>
                   <CalendarCheck className="h-3.5 w-3.5" aria-hidden="true" />{demo.scheduled}
                 </span>
               </span>
               <span className="ml-auto rounded-full border border-input px-4 py-2 text-sm font-medium text-foreground">{demo.edit}</span>
               {/* Both labels share one cell so the button keeps its width when it turns into "Approved". */}
-              <span className={cn("grid rounded-full px-5 py-2 text-sm font-medium transition-[transform,background-color,color] duration-normal ease-out motion-reduce:transition-none",
+              <span data-demo-approve="" className={cn("grid rounded-full px-5 py-2 text-sm font-medium transition-[transform,background-color,color] duration-normal ease-out motion-reduce:transition-none",
                 instant && "transition-none",
                 approved ? "bg-success-subtle text-success" : "bg-primary text-primary-foreground",
                 pressed && "scale-[0.97] bg-primary-active")}>
-                <span className={cn("col-start-1 row-start-1 text-center", approved && "invisible")}>{demo.approve}</span>
-                <span className={cn("col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5", !approved && "invisible")}>
+                <span data-demo-early="" className={cn("col-start-1 row-start-1 text-center", approved && "invisible")}>{demo.approve}</span>
+                <span data-demo-later="" className={cn("col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5", !approved && "invisible")}>
                   <Check className="h-4 w-4" aria-hidden="true" />{demo.approved}
                 </span>
               </span>

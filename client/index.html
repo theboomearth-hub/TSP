@@ -4,6 +4,11 @@
     <!-- Google Tag Manager loads only after analytics consent: client/src/lib/analytics-consent.ts -->
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5" />
+    <script>
+      /* The product demo is prerendered finished (crawlers, no JavaScript). When the app will run and motion is
+         allowed, show its opening frame from first paint so it never flashes back; cleared by the demo, or after 4s. */
+      (function () { try { if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) { var root = document.documentElement; root.setAttribute("data-demo-prep", ""); setTimeout(function () { root.removeAttribute("data-demo-prep"); }, 4000); } } catch (error) {} })();
+    </script>
     <meta name="description" content="TheSocialPundit turns current industry news into thoughtful LinkedIn posts in your voice. Review and approve every draft before it publishes." data-rh="true" />
     <meta name="author" content="TheSocialPundit" />
     <meta name="robots" content="index, follow" data-rh="true" />
