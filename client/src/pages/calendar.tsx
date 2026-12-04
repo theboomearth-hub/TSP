@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { zoneAbbreviation } from "@/lib/time-zones";
+import { reviewApproval } from "@/lib/publishing";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarDays, ChevronLeft, ChevronRight, Clock, FileText, GripVertical, List, Plus, Search, SlidersHorizontal } from "lucide-react";
 import { Link, useLocation, useSearch } from "wouter";
@@ -11,7 +13,7 @@ import { NativeSelect } from "@/components/ui/select";
 import { Field } from "@/components/ui/field";
 import { PageBody, PageHeader, PageToolbar } from "@/components/dashboard/page-header";
 import { WorkflowStatus } from "@/components/dashboard/workflow-status";
-import { CalendarGrid, calendarStatus, calendarDayKey as dayKey, calendarDay as utcMidnight, shiftCalendarDay as addDays } from "@/components/dashboard/calendar-planner";
+import { CalendarGrid, SuggestionCard, calendarStatus, calendarDayKey as dayKey, calendarDay as utcMidnight, shiftCalendarDay as addDays } from "@/components/dashboard/calendar-planner";
 import { ScheduleArticleModal } from "@/components/schedule-article-modal";
 import { useAppTourSignal } from "@/components/app-tour";
 import { ScheduleTargetActions } from "@/components/publishing-target-actions";
@@ -19,8 +21,12 @@ import { PublishingPlatformSelector, SchedulingConfirmation, SchedulingReadiness
 import { getPlatformMeta } from "@/lib/platforms";
 import { dateKeyInTimeZone, formatCalendarDate, formatCalendarTime, CALENDAR_TIMEZONES, publishingDefaults, scheduleTimeValidation } from "@/lib/calendar";
 import { nextSendSlots } from "@/lib/send-time";
+import { calendarSuggestionsByDay, countSuggestions, suggestionCountLabel, type CalendarSuggestion } from "@/lib/calendar-suggestions";
+import { PLAN_DAYS, planQuery } from "@/lib/strategy-queries";
+import { useIsSignedIn } from "@/lib/dev-auth";
+import { useWorkspaceLayout } from "@/hooks/use-client-features";
 import { canChangeSchedule, defaultSchedulePlatforms, fetchDraftDetails, fetchPublishingSchedules, invalidatePublishingQueries, scheduleConfirmationKey, selectionBlockers, type PublishingSchedule as Schedule } from "@/lib/publishing";
-import { ApiError } from "@/lib/queryClient";
+import { ApiError, queryClient } from "@/lib/queryClient";
 import { capturePublishingConsent } from "@shared/publishing-consent";
 import { usePublishSchedule } from "@/hooks/use-publish-schedule";
 import { usePublishingReadiness } from "@/hooks/use-publishing-readiness";
@@ -30,6 +36,9 @@ import type { Draft } from "@shared/schema";
 // Preserve the existing public export used by target-recovery regression tests.
 export { ScheduleTargetActions } from "@/components/publishing-target-actions";
 type CalendarView = "week" | "month" | "list";
+const NO_SUGGESTIONS = new Map<string, CalendarSuggestion[]>();
+/** A new or moved post takes a plan slot; re-read the plan so its suggestion leaves that day. */
+const refreshPlan = () => void queryClient.invalidateQueries({ queryKey: ["/api/plan"] });
 
 function ScheduledPost({ item, timeZone, onDragStart, onDragEnd, onReschedule, highlighted = false }: Readonly<{
   item: Schedule; timeZone: string; onDragStart: () => void; onDragEnd: () => void; onReschedule: () => void; highlighted?: boolean;
@@ -68,6 +77,11 @@ export default function CalendarPage() {
   const linkedDraft = !linkedQuery.isError ? linkedQuery.data : undefined;
   const drafts = requestedDraftId === null ? draftsQuery.data ?? []
     : [...(draftsQuery.data ?? []).filter(draft => draft.id !== requestedDraftId), ...(linkedDraft ? [linkedDraft] : [])];
+  // The 30-day plan (read only) fills empty days with suggestions. Its "Draft this" lives in the Inbox layout's
+  // Plan view, so the Classic layout, which has no Plan, does not ask for it.
+  const signedIn = useIsSignedIn();
+  const planAvailable = useWorkspaceLayout(signedIn).layout === "inbox";
+  const plan = useQuery(planQuery(PLAN_DAYS, [], signedIn && planAvailable));
   const readiness = usePublishingReadiness();
   const defaults = publishingDefaults(readiness.profile);
   const [view, setView] = useState<CalendarView>("month");
@@ -149,6 +163,11 @@ export default function CalendarPage() {
     ? `${formatCalendarDate(weekDays[0], "UTC", { month: "short", day: "numeric" })} - ${formatCalendarDate(weekDays[6], "UTC", { month: "short", day: "numeric", year: "numeric" })}`
     : formatCalendarDate(cursor, "UTC", { month: "long", year: "numeric" });
   const filtered = Boolean(query || platformFilter !== "all" || statusFilter !== "all");
+  // Suggestions are not posts: kept out of post counts, and hidden while filters narrow the posts.
+  const suggestionsByDay = planAvailable && !filtered ? calendarSuggestionsByDay(plan.data?.entries, timeZone) : NO_SUGGESTIONS;
+  const weekKeys = new Set(weekDays.map(dayKey));
+  const periodSuggestions = countSuggestions(suggestionsByDay, view === "week" ? day => weekKeys.has(day) : day => day.startsWith(periodKey));
+  const selectedSuggestions = suggestionsByDay.get(dayKey(cursor)) ?? [];
   const clearFilters = () => { setSearchText(""); setPlatformFilter("all"); setStatusFilter("all"); };
   const selectDay = (day: Date, showDetails = false) => {
     setCursorTouched(true); setCursor(day);
@@ -173,7 +192,8 @@ export default function CalendarPage() {
   if (schedules.isError || !schedules.data || draftsQuery.isError) safetyWarnings.push("Draft and schedule status must be available before scheduling.");
   const openComposer = (day: Date, draftId?: string) => {
     const destinationDraft = requestedDraftId !== null ? availableDrafts.find(draft => draft.id === requestedDraftId) : availableDrafts[0];
-    setSelectedDate(dayKey(day)); setSelectedDraftId(draftId ?? destinationDraft?.id ?? ""); setPlatformsTouched(false); setSelectedPlatforms([]); setTimeOverride(readiness.profile ? defaults.time : null); setScheduleZone(readiness.profile ? timeZone : null); setConfirmedKey(null); setScheduleOpen(true);
+    // Never start from a past day (user testing: browsing to last month pre-filled 01/11).
+    setSelectedDate(dayKey(day) < todayKey ? todayKey : dayKey(day)); setSelectedDraftId(draftId ?? destinationDraft?.id ?? ""); setPlatformsTouched(false); setSelectedPlatforms([]); setTimeOverride(readiness.profile ? defaults.time : null); setScheduleZone(readiness.profile ? timeZone : null); setConfirmedKey(null); setScheduleOpen(true);
   };
   const linkedSchedule = data.items.find(item => item.draftId === requestedDraftId && item.status !== "cancelled");
   useEffect(() => {
@@ -204,8 +224,8 @@ export default function CalendarPage() {
     if (actionLock.current || !confirmed || !consent || safetyWarnings.length || !checked.publishAt) return;
     actionLock.current = true; setSubmitting(true);
     try {
-      const result = await scheduleDraft(selectedDraftId, checked.publishAt, consent, selectedPlatforms);
-      if (result) setScheduleOpen(false);
+      const result = await scheduleDraft(selectedDraftId, checked.publishAt, consent, selectedPlatforms, reviewApproval(selectedDraft, readiness));
+      if (result) { setScheduleOpen(false); refreshPlan(); }
     } finally { try { await invalidatePublishingQueries(); } finally { actionLock.current = false; setSubmitting(false); setConfirmedKey(null); } }
   };
   const openReschedule = (item: Schedule) => { setRescheduleDate(undefined); setReschedulingItem(item); };
@@ -285,11 +305,11 @@ export default function CalendarPage() {
       {isLoading ? <WorkflowStatus tone="info">Loading your calendar...</WorkflowStatus> : schedules.data && <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
         <section ref={planningPanel} className="min-w-0" aria-label="Publishing plan">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span>{(view === "week" ? weekDays.reduce((count, day) => count + (itemsByDay.get(dayKey(day))?.length ?? 0), 0) : listItems.length)} posts {view === "week" ? "this week" : "this month"}{filtered ? " match your filters" : ""}</span>
-            <div className="flex flex-wrap gap-3"><span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-info" />Scheduled</span><span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-success" />Published</span><span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-warning" />Needs attention</span></div>
+            <span data-testid="calendar-count">{(view === "week" ? weekDays.reduce((count, day) => count + (itemsByDay.get(dayKey(day))?.length ?? 0), 0) : listItems.length)} posts {view === "week" ? "this week" : "this month"}{filtered ? " match your filters" : ""}{view !== "list" && periodSuggestions > 0 && ` · ${suggestionCountLabel(periodSuggestions)} from your plan`}</span>
+            <div className="flex flex-wrap gap-3"><span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-info" />Scheduled</span><span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-success" />Published</span><span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-warning" />Needs attention</span>{view !== "list" && suggestionsByDay.size > 0 && <span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full border border-muted-foreground" />Suggested</span>}</div>
           </div>
           {view !== "list" ? <CalendarGrid days={view === "week" ? weekDays : monthDays} selectedDay={cursor} todayKey={todayKey} timeZone={timeZone} week={view === "week"}
-            itemsByDay={itemsByDay} dragging={Boolean(draggedItem)} linkedDraftId={requestedDraftId} onSelect={selectDay}
+            itemsByDay={itemsByDay} suggestionsByDay={suggestionsByDay} dragging={Boolean(draggedItem)} linkedDraftId={requestedDraftId} onSelect={selectDay}
             onDragStart={setDraggedItem} onDragEnd={() => setDraggedItem(null)} onDrop={rescheduleToDay} /> :
             <div className="space-y-5" aria-label="Monthly agenda">
               {listItems.length ? [...new Set(listItems.map(item => dateKeyInTimeZone(item.scheduledPublishAt, timeZone)))].map(key => <section key={key} className="space-y-3">
@@ -299,6 +319,7 @@ export default function CalendarPage() {
               </section>) : <div className="rounded-xl border border-dashed bg-card p-8 text-center">
                 <CalendarDays className="mx-auto mb-3 h-8 w-8 text-muted-foreground" /><h3 className="font-semibold">{filtered ? "No matching posts this month" : "A fresh month to plan"}</h3>
                 <p className="mt-2 text-sm text-muted-foreground">{filtered ? "Clear a filter or try another month." : "Choose a draft from the queue to get your next post on the calendar."}</p>
+                {periodSuggestions > 0 && <><p className="mt-3 text-sm text-muted-foreground">Your plan has {suggestionCountLabel(periodSuggestions)} for this month.</p><Button variant="outline" size="sm" className="mt-3" onClick={() => setView("month")}>See them in Month</Button></>}
               </div>}
             </div>}
         </section>
@@ -313,13 +334,17 @@ export default function CalendarPage() {
                 <h3 className="min-w-0 [overflow-wrap:anywhere] font-semibold" data-testid="selected-day-heading">{formatCalendarDate(cursor, "UTC", { weekday: "long", month: "long", day: "numeric" })}</h3>
                 <div className="flex shrink-0"><Button variant="ghost" size="compact" aria-label="Previous day" onClick={() => selectDay(addDays(cursor, -1))}><ChevronLeft className="h-3.5 w-3.5" /></Button><Button variant="ghost" size="compact" aria-label="Next day" onClick={() => selectDay(addDays(cursor, 1))}><ChevronRight className="h-3.5 w-3.5" /></Button></div>
               </div>
-              <p className="mt-1 text-xs text-muted-foreground">Times in {timeZone}</p>
+              <p className="mt-1 text-xs text-muted-foreground">Times in {timeZone}{zoneAbbreviation(timeZone) !== timeZone ? ` (${zoneAbbreviation(timeZone)})` : ""}</p>
               <Button variant="outline" size="sm" className="mt-3 w-full" aria-label={`Schedule draft on ${dayKey(cursor)}`} onClick={() => openComposer(cursor)}><Plus className="h-4 w-4" />Add a post</Button>
             </div>
             <div className="space-y-3 p-4">
-              {selectedItems.length ? selectedItems.map(item => <ScheduledPost key={item.id} item={item} timeZone={timeZone} highlighted={item.draftId === requestedDraftId}
-                onDragStart={() => setDraggedItem(item)} onDragEnd={() => setDraggedItem(null)} onReschedule={() => openReschedule(item)} />) :
-                <div className="py-5 text-center"><CalendarDays className="mx-auto mb-2 h-6 w-6 text-muted-foreground" /><p className="text-sm font-medium">{filtered ? "No matching posts on this day" : "Nothing planned yet"}</p>
+              {selectedItems.map(item => <ScheduledPost key={item.id} item={item} timeZone={timeZone} highlighted={item.draftId === requestedDraftId}
+                onDragStart={() => setDraggedItem(item)} onDragEnd={() => setDraggedItem(null)} onReschedule={() => openReschedule(item)} />)}
+              {selectedSuggestions.length > 0 && <div className="space-y-2" data-testid="selected-day-suggestions">
+                {selectedSuggestions.map(suggestion => <SuggestionCard key={suggestion.key} suggestion={suggestion} timeZone={timeZone} />)}
+                <p className="text-xs leading-relaxed text-muted-foreground">{selectedSuggestions.length === 1 ? "A suggestion from your 30-day plan, not a post." : "Suggestions from your 30-day plan, not posts."} Nothing is scheduled until you choose.</p>
+              </div>}
+              {!selectedItems.length && !selectedSuggestions.length && <div className="py-5 text-center"><CalendarDays className="mx-auto mb-2 h-6 w-6 text-muted-foreground" /><p className="text-sm font-medium">{filtered ? "No matching posts on this day" : "Nothing planned yet"}</p>
                   <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{filtered ? "Try clearing your filters." : "Select a draft below or add a post to start planning."}</p></div>}
             </div>
           </section>}
@@ -353,6 +378,6 @@ export default function CalendarPage() {
       </div>
       <SheetFooter className="gap-2 border-t border-border bg-card px-6 py-4 sm:space-x-0"><Button variant="outline" disabled={isScheduling} onClick={() => setScheduleOpen(false)}>Cancel</Button><Button disabled={!confirmed || safetyWarnings.length > 0 || isScheduling} onClick={confirmSchedule}>{isScheduling ? "Scheduling…" : `Schedule ${selectedPlatforms.length || ""} platform${selectedPlatforms.length === 1 ? "" : "s"}`}</Button></SheetFooter>
     </SheetContent></Sheet>
-    {reschedulingItem && <ScheduleArticleModal draftId={reschedulingItem.draftId} draftTitle={reschedulingItem.draft?.content.slice(0, 70)} schedulingTimeZone={timeZone} initialPublishDate={rescheduleDate} open onOpenChange={(open) => { if (!open) setReschedulingItem(null); }} onScheduled={() => void invalidatePublishingQueries()} />}
+    {reschedulingItem && <ScheduleArticleModal draftId={reschedulingItem.draftId} draftTitle={reschedulingItem.draft?.content.slice(0, 70)} schedulingTimeZone={timeZone} initialPublishDate={rescheduleDate} open onOpenChange={(open) => { if (!open) setReschedulingItem(null); }} onScheduled={() => { void invalidatePublishingQueries(); refreshPlan(); }} />}
   </main>;
 }

@@ -27,6 +27,8 @@ export const checkinQuery = (enabled: boolean) => ({
 });
 export const planQuery = (days: number, extra: readonly string[], enabled: boolean) => ({
   queryKey: ["/api/plan", days, extra.join(",")], queryFn: ({ signal }: { signal: AbortSignal }) => getJson<PlanResponse>(withExtra(`/api/plan?days=${days}`, extra), signal), enabled,
+  // Suggestions change slowly; reopening the Plan panel shouldn't wait seconds again (user testing).
+  staleTime: 5 * 60_000,
 });
 
 /** Today's date in this browser; moments are whole days, so the browser zone is close enough. */

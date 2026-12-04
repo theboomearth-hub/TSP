@@ -97,7 +97,7 @@ export function AdminNavbar() {
           <DropdownMenuSeparator />
           <DropdownMenuItem onClick={() => signOut("/")} data-testid="button-admin-navbar-logout">
             <LogOut className="w-4 h-4 mr-2" />
-            Log Out
+            Log out
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

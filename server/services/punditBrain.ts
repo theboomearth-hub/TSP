@@ -1,4 +1,5 @@
 import { ALL_PLATFORM_KEYS } from "@shared/schema";
+import { sourceCredit } from "@shared/source-quality";
 import { normalizeKeywords as normalizeProfileKeywords } from "@shared/profile-preferences";
 import { voicePromptData, voiceScopeSchema, type VoiceScope } from "@shared/editorial-voice";
 import { checkClaimSupport, type ClaimSupportReport } from "@shared/editorial-claims";
@@ -664,7 +665,8 @@ function prepareArticle(article: EditorialArticle, platform: WritingDestination,
   }
   return {
     article: { headline: input.data.headline, summary: evidence.excerpts.map(excerpt => excerpt.text).join("\n\n"),
-      source: input.data.source, articleUrl: evidence.url },
+      // A personal blog is credited by author and platform, never the platform's slug ("Source: note").
+      source: sourceCredit(input.data.source, evidence.url ?? input.data.articleUrl), articleUrl: evidence.url },
     evidence,
     // Derive only from validated server metadata, never source labels or preferences.
     isManual: metadata.data?.extractionMethod === "manual",

@@ -26,6 +26,9 @@ import { publicationCandidatesSchema, reconcilePublicationCandidates, selectedPu
 import { planSearchQueries } from "@shared/search-query-plan";
 import { searchEditionSchema, type SearchEditionId } from "@shared/search-editions";
 import { canonicalHttpUrl } from "@shared/canonical-url";
+import { collapseStories, storyKey } from "@shared/story-key";
+import { publicationFailureText } from "./services/publicationFailures";
+import { isPaidSyndication } from "@shared/source-quality";
 import { INBOX_CAPACITY, INBOX_CANDIDATE_LIMIT, InboxOperationConflictError, inboxRefreshMessage, type InboxRefreshResult, type InboxRefreshSnapshot } from "@shared/inbox-refresh";
 export { InboxOperationConflictError } from "@shared/inbox-refresh";
 import { selectDiverse } from "./services/inboxDiversity";
@@ -85,7 +88,9 @@ export interface SearchQueryReservation {
   profile: UserProfile;
 }
 
-export type PublicationResolutionOutcome = { status: "failed" | "resolved"; error?: string; sourceId?: string };
+export type PublicationResolutionOutcome = { status: "failed" | "resolved"; error?: string; sourceId?: string;
+  /** Crawler failure category (CrawlError code); mapped to fixed public text, never stored raw. */
+  reason?: string };
 export type PublicationResolutionSource = { name: string; feedUrl: string; sourceType: "feed" | "webpage" };
 
 function linkedPublicationCandidates(names: readonly string[], candidates: PublicationCandidate[]): PublicationCandidate[] {
@@ -132,11 +137,8 @@ async function pauseUnselectedPublicationSources(tx: Tx, scope: TenantScope, url
 }
 
 // Raw crawler errors may contain URLs, credentials, markup or internal addresses.
-// Persist only fixed public text, never the supplied diagnostic string.
-function publicationError(error?: string): string {
-  return error === "Publication is no longer selected."
-    ? error : "Could not connect this publication. Check its URL and try again.";
-}
+// Persist only fixed public text (see publicationFailures.ts), never the diagnostic string.
+const publicationError = (error?: string, reason?: string) => publicationFailureText(error, reason);
 
 class PublicationLeaseExpired extends Error {}
 
@@ -161,6 +163,12 @@ export interface Pagination {
 // Bounds each list read, not the stored history. Dedupe and capacity queries
 // deliberately do not use this paginated API.
 const SAFETY_CAP = 500;
+// Recent rows checked for syndicated copies of a story the person already has.
+const STORY_HISTORY_LIMIT = 5000;
+const PLATFORM_NAMES: Record<string, string> = { linkedin: "LinkedIn", twitter: "X", devto: "DEV", bluesky: "Bluesky", mastodon: "Mastodon", facebook: "Facebook", threads: "Threads" };
+const platformName = (platform: string) => PLATFORM_NAMES[platform] ?? platform.charAt(0).toUpperCase() + platform.slice(1);
+// Legacy rows may predate discovered_at; their creation time stands in.
+const storyAge = sql`coalesce(${inboxItems.discoveredAt}, ${inboxItems.createdAt})`;
 
 function clampLimit(limit?: number): number {
   if (!limit || limit <= 0) return SAFETY_CAP;
@@ -186,6 +194,8 @@ export interface IStorage {
   reorderProfileSocialLinks(scope: TenantScope, ids: string[]): Promise<ProfileSocialLink[]>;
 
   getInboxItems(scope: TenantScope, page?: Pagination): Promise<InboxListItem[]>;
+  withoutStoryCopies<T extends Pick<InboxItem, "headline" | "source" | "articleUrl">>(scope: TenantScope, rows: readonly T[]): Promise<T[]>;
+  getInboxItem(scope: TenantScope, id: string): Promise<InboxItem | undefined>;
   /** Explicit open only. Idempotent; keeps the first read time. undefined = not this user's item. */
   markInboxItemRead(scope: TenantScope, id: string): Promise<Date | undefined>;
   /** Removes this user's explicit open. false = not this user's item; true even if it was already unread. */
@@ -543,7 +553,7 @@ export class DatabaseStorage implements IStorage {
         resolvedFeedUrl = source.feedUrl;
       }
       const [finished] = await tx.update(publicationResolutions).set({ status: outcome.status,
-        error: outcome.status === "failed" ? publicationError(outcome.error) : null,
+        error: outcome.status === "failed" ? publicationError(outcome.error, outcome.reason) : null,
         resolvedFeedUrl,
         sourceId: outcome.status === "resolved" ? outcome.sourceId ?? null : null, claimToken: null, leaseUntil: null,
       }).where(activePublicationClaim(scope, url, token)).returning({ url: publicationResolutions.url });
@@ -660,6 +670,20 @@ export class DatabaseStorage implements IStorage {
       const history = unique.size ? await tx.select({ key: inboxItems.canonicalUrl }).from(inboxItems)
         .where(and(inboxScope(scope), inboxCanonicalMatches([...unique.keys()]))) : [];
       for (const row of history) if (row.key) unique.delete(row.key);
+      // A syndicated copy (same headline, another site) of a story the person already has, in any
+      // folder, is not new: dismissing one copy must not pull in the next.
+      if (unique.size) {
+        const known = new Set((await tx.select({ headline: inboxItems.headline, source: inboxItems.source, articleUrl: inboxItems.articleUrl })
+          .from(inboxItems).where(and(inboxScope(scope), sql`${storyAge} > now() - interval '60 days'`))
+          .orderBy(desc(storyAge)).limit(STORY_HISTORY_LIMIT))
+          .map(row => storyKey(row.headline, row.source, row.articleUrl)).filter((key): key is string => Boolean(key)));
+        for (const [canonical, item] of [...unique]) {
+          const key = storyKey(item.headline, item.source, item.articleUrl);
+          if (!key) continue;
+          if (known.has(key)) unique.delete(canonical);
+          else known.add(key);
+        }
+      }
       const activeCount = await inboxCount(tx, scope);
       // Snoozed stories are protected: only rows whose snooze has ended may be replaced.
       const eligible = autoRefresh && activeCount <= INBOX_CAPACITY && snapshot.length
@@ -714,6 +738,22 @@ export class DatabaseStorage implements IStorage {
     });
   }
 
+  /**
+   * For you without syndicated copies: one row per story (the first, so pass rows best-first),
+   * none for a story already saved to Shortlist or marked Not relevant, and none from paid-PR
+   * syndication networks. Rows stay stored; this only decides what is shown and suggested, so
+   * Undo keeps working.
+   */
+  async withoutStoryCopies<T extends Pick<InboxItem, "headline" | "source" | "articleUrl">>(scope: TenantScope, rows: readonly T[]): Promise<T[]> {
+    if (rows.length === 0) return [];
+    const handled = await scoped(scope, tx => tx.select({ headline: inboxItems.headline, source: inboxItems.source, articleUrl: inboxItems.articleUrl })
+      .from(inboxItems).where(and(inboxScope(scope), inArray(inboxItems.status, ["saved", "dismissed"]),
+        sql`${storyAge} > now() - interval '60 days'`))
+      .orderBy(desc(storyAge)).limit(STORY_HISTORY_LIMIT));
+    const seen = new Set(handled.map(row => storyKey(row.headline, row.source, row.articleUrl)).filter((key): key is string => Boolean(key)));
+    return collapseStories(rows.filter(row => !isPaidSyndication(row.articleUrl)), row => storyKey(row.headline, row.source, row.articleUrl), seen);
+  }
+
   async markInboxItemRead(scope: TenantScope, id: string): Promise<Date | undefined> {
     return scoped(scope, async tx => {
       if (!await discoverStateAvailable(tx)) throw new DiscoverStateUnavailableError("Discover reading state is not migrated");
@@ -764,6 +804,11 @@ export class DatabaseStorage implements IStorage {
         .returning({ previousVisitAt: discoverVisits.previousVisitAt, currentVisitAt: discoverVisits.currentVisitAt });
       return row;
     });
+  }
+
+  /** One of the person's own stories, by id (read-only, no locks). */
+  async getInboxItem(scope: TenantScope, id: string): Promise<InboxItem | undefined> {
+    return scoped(scope, async tx => (await tx.select().from(inboxItems).where(and(inboxScope(scope), eq(inboxItems.id, id))).limit(1))[0]);
   }
 
   async getInboxItemByUrl(scope: TenantScope, articleUrl: string): Promise<InboxItem | undefined> {
@@ -820,7 +865,8 @@ export class DatabaseStorage implements IStorage {
       if (!canonicalUrl) throw new Error("Invalid HTTP(S) article URL");
       const [existing] = await tx.select().from(inboxItems).where(and(inboxScope(scope), inboxCanonicalMatches([canonicalUrl]))).limit(1);
       if (existing) return { item: existing, alreadyExists: true }; // Never reactivate historical saved/dismissed rows.
-      if ((item.status ?? "active") === "active" && await inboxCount(tx, scope) >= INBOX_CAPACITY) throw new InboxCapacityError();
+      // Every caller is a person's own click (add from trends, save from search or a connector).
+      // INBOX_CAPACITY only bounds the background rolling refresh; it never blocks the user.
       const [newItem] = await tx
         .insert(inboxItems)
         .values({ ...item, tenantId: scope.tenantId, userId: scope.userId, canonicalUrl, version: 0, discoveredAt: sql`clock_timestamp()` })
@@ -847,7 +893,8 @@ export class DatabaseStorage implements IStorage {
           )).limit(1);
           if (duplicate) throw new InboxCanonicalConflictError();
         }
-        if (await inboxCount(tx, scope) >= INBOX_CAPACITY) throw new InboxCapacityError();
+        // Moving a story back (including Undo) always works: the person chose it, and a
+        // cap they were never shown must not strand it in Not relevant.
       }
       const updateData: Record<string, unknown> = { version: sql`${inboxItems.version} + 1` };
       if (data.status !== undefined) updateData.status = data.status;
@@ -1485,7 +1532,9 @@ export class DatabaseStorage implements IStorage {
       if (decision.decision === "delivered" && target.executionMode !== "live") throw new ScheduleConflictError("A non-live attempt cannot be claimed as delivered.");
       const status = decision.decision === "delivered" ? "manual_published" : decision.decision === "not_delivered" ? "failed" : "unknown";
       const [updated] = await tx.update(draftScheduleTargets).set({ status, claimToken: null, revision: target.revision + 1, receiptKind: "manual", publishedAt: null,
-        lastError: decision.decision === "not_delivered" ? "Operator recorded not delivered. Explicit retry requires current policy." : decision.decision === "delivered" ? "Manual delivery claim; not provider-verified." : "Outcome unresolved; replay blocked.", updatedAt: new Date() })
+        lastError: decision.decision === "not_delivered" ? `You told us this post isn't on ${platformName(target.platform)}. You can post it again.`
+          : decision.decision === "delivered" ? `You confirmed this post is on ${platformName(target.platform)}.`
+            : `Not resolved yet: check ${platformName(target.platform)}, then tell us whether the post is there.`, updatedAt: new Date() })
         .where(and(eq(draftScheduleTargets.id, targetId), eq(draftScheduleTargets.tenantId, scope.tenantId), eq(draftScheduleTargets.revision, decision.expectedRevision))).returning();
       if (!updated) throw new ScheduleConflictError("Target changed during reconciliation");
       await tx.insert(publishJobLogs).values({ tenantId: scope.tenantId, draftId, draftScheduleId: schedule.id, targetId, claimToken: target.claimToken, executionMode: target.executionMode,
@@ -1835,7 +1884,7 @@ export class DatabaseStorage implements IStorage {
       const targets = await tx.select().from(draftScheduleTargets).where(and(eq(draftScheduleTargets.tenantId, scope.tenantId), eq(draftScheduleTargets.draftScheduleId, scheduleId)));
       if (targets.length) {
         if (["failed", "cancelled"].includes(status)) {
-          if (targets.some((target) => ["publishing", "unknown"].includes(target.status))) throw new ScheduleConflictError("Publication requires provider reconciliation");
+          if (targets.some((target) => ["publishing", "unknown"].includes(target.status))) throw new ScheduleConflictError("This post may already be published. Open Outbox and tell us whether it went out before changing it.");
           await tx.update(draftScheduleTargets).set({ status, lastError: lastError ?? null, updatedAt: new Date() }).where(and(
             eq(draftScheduleTargets.tenantId, scope.tenantId), eq(draftScheduleTargets.draftScheduleId, scheduleId), inArray(draftScheduleTargets.status, ["scheduled", "queued", "failed"]),
           ));

@@ -140,6 +140,12 @@ export function publishingTextValidation(content: string, platform: string, data
   return platformTextValidation(content, platform, Math.min(limit, rule?.maxCharacters ?? Infinity), rule?.minCharacters ?? 1);
 }
 
+/** The revision to approve together with the request, when "Require review before publishing" is on. */
+export function reviewApproval(draft: { content: string; updatedAt?: string | Date | null } | undefined, data: Pick<ReadinessData, "profile">): { content: string; updatedAt: string } | undefined {
+  if (!draft || !data.profile?.requirePublishReview || !draft.updatedAt) return undefined;
+  return { content: draft.content, updatedAt: draft.updatedAt instanceof Date ? draft.updatedAt.toISOString() : draft.updatedAt };
+}
+
 export function publishingBlocker(platform: string, draft: ReadinessDraft | undefined, data: ReadinessData): string | null {
   if (!(DIRECT_PUBLISH_PLATFORMS as readonly string[]).includes(platform)) return "Manual copy & open only; direct scheduling is not supported.";
   if (data.unavailable || !data.profile || !data.integrations || !data.rules) return "Publishing readiness is unavailable or still loading. Refresh to check again.";
@@ -157,7 +163,8 @@ export function publishingBlocker(platform: string, draft: ReadinessDraft | unde
   const text = publishingTextValidation(draft.content, platform, data);
   if (text.error) return text.error;
   if ((draft.media?.length ?? 0) > capability.maxMedia || draft.media?.some(item => !capability.mediaTypes.some(mime => mime.startsWith(`${item.type}/`)))) return "Attached media is unsupported by this publishing adapter.";
-  if (data.profile.requirePublishReview && !draft.publishApprovedAt) return "Review and approve this exact draft in Publishing options first.";
+  // "Require review" is satisfied by the final confirmation of this exact text, which records the
+  // approval right before the request (user testing: three separate approval steps, one circular).
   return null;
 }
 

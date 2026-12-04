@@ -24,7 +24,9 @@ import {
 } from "@/lib/linkedin-compose";
 import { findTopicStories, RECENT_TOPICS_KEY, saveTopicStory, storyMeta, suggestTopicAngles, writtenFromLabel } from "@/lib/topic-compose";
 import { queryClient } from "@/lib/queryClient";
-import { topicLabels } from "@shared/inbox-view";
+import { topicLabels, withoutLessAbout } from "@shared/inbox-view";
+import { FEED_PREFERENCES_KEY } from "@/lib/inbox-feedback";
+import type { FeedPreferencesView } from "@shared/schema";
 import { TOPIC_LIMITS, TOPIC_SHAPE_LABELS, TOPIC_SHAPES, topicWords, type TopicAngle, type TopicBriefResponse, type TopicShape } from "@shared/topic-stories";
 import { cn } from "@/lib/utils";
 import type { Draft, UserProfile } from "@shared/schema";
@@ -56,6 +58,12 @@ export interface Compose {
   searchError?: string;
   angles?: TopicAngle[];
   anglesLoading?: boolean;
+  /** Why angle ideas couldn't be suggested; shown in place of the ideas, never silently dropped. */
+  anglesError?: string;
+  /** Closing would lose an angle or take that has no post text yet: ask first. */
+  confirmClose?: boolean;
+  /** The bin was pressed: ask before deleting a draft with text. */
+  confirmDiscard?: boolean;
   shape: TopicShape;
   /** Stories this person chose to keep in their Shortlist. */
   savedStories: string[];
@@ -66,7 +74,10 @@ interface Pending { compose: Compose; left: number }
 export type OpenableDraft = Pick<Draft, "id" | "content" | "updatedAt" | "tone">;
 interface ComposerValue {
   inlineFor: (sourceId: string) => Compose | undefined;
-  openForStory: (source: ComposeSource, inline: boolean) => void;
+  /** A floating compose window is on screen (not minimized). */
+  floating: boolean;
+  /** `write`: start "Help me write" straight away (the "Draft my take" button promises a draft). */
+  openForStory: (source: ComposeSource, inline: boolean, options?: { write?: boolean }) => void;
   openBlank: (angle?: string) => void;
   /** A new post about a topic, optionally with an angle: related stories are looked up straight away. */
   openTopic: (topic: string, angle?: string) => void;
@@ -116,11 +127,12 @@ function useComposerActions(onConnectLinkedIn: () => void) {
   const generations = useRef(new Map<string, AbortController>());
   const searches = useRef(new Map<string, AbortController>());
   const recentTopics = useQuery<{ topics: string[] }>({ queryKey: RECENT_TOPICS_KEY, enabled: signedIn, staleTime: 60_000 });
+  const learned = useQuery<FeedPreferencesView>({ queryKey: FEED_PREFERENCES_KEY, enabled: signedIn, staleTime: 60_000 });
   const topicSuggestions = useMemo(() => {
     const seen = new Set<string>();
-    return [...(recentTopics.data?.topics ?? []), ...topicLabels(profile.data?.keywords)]
+    return withoutLessAbout([...(recentTopics.data?.topics ?? []), ...topicLabels(profile.data?.keywords)], learned.data?.keywordAdjustments)
       .filter(topic => !seen.has(topic.toLowerCase()) && Boolean(seen.add(topic.toLowerCase()))).slice(0, 6);
-  }, [recentTopics.data, profile.data?.keywords]);
+  }, [recentTopics.data, profile.data?.keywords, learned.data?.keywordAdjustments]);
 
   const commit = useCallback((next: Compose[]) => { ref.current = next; setComposes(next); }, []);
   const get = (key: string) => ref.current.find(compose => compose.key === key);
@@ -173,18 +185,19 @@ function useComposerActions(onConnectLinkedIn: () => void) {
     saveTimers.current.set(key, setTimeout(() => { void saveNow(key).catch(() => undefined); }, 1200));
   }, [saveNow]);
 
-  /** Angle ideas for the stories found; a failure just leaves them out. */
+  /** Angle ideas for the stories found; a failure says why instead of quietly disappearing. */
   const loadAngles = async (key: string, briefId: string, signal: AbortSignal) => {
-    patch(key, { anglesLoading: true });
+    patch(key, { anglesLoading: true, anglesError: undefined });
     try {
       const angles = await suggestTopicAngles(briefId, signal);
       if (get(key)?.brief?.briefId === briefId) patch(key, { angles, anglesLoading: false });
-    } catch {
-      if (get(key)?.brief?.briefId === briefId) patch(key, { anglesLoading: false });
+    } catch (error) {
+      if (signal.aborted) return;
+      if (get(key)?.brief?.briefId === briefId) patch(key, { anglesLoading: false, anglesError: message(error, "Couldn't suggest angles right now. You can still write from the stories.") });
     }
   };
 
-  /** Related stories for the topic; the best three are ticked. Returns whether the brief is current. */
+  /** Related stories for the topic; the person ticks the ones to write from. Returns whether the brief is current. */
   const searchTopic = async (key: string, topicOverride?: string): Promise<boolean> => {
     const compose = get(key);
     if (!compose || compose.source) return false;
@@ -193,11 +206,12 @@ function useComposerActions(onConnectLinkedIn: () => void) {
     searches.current.get(key)?.abort();
     const controller = new AbortController();
     searches.current.set(key, controller);
-    patch(key, { topic, searching: true, searchError: undefined, angles: undefined, anglesLoading: false });
+    patch(key, { topic, searching: true, searchError: undefined, angles: undefined, anglesLoading: false, anglesError: undefined });
     try {
       const brief = await findTopicStories(topic, controller.signal);
       if (controller.signal.aborted || get(key)?.topic.trim() !== topic) return false;
-      patch(key, { brief, picked: brief.stories.slice(0, TOPIC_LIMITS.ticked).map(story => story.id), searching: false });
+      // Nothing is ticked for the person (user testing: an off-topic workshop notice was auto-ticked).
+      patch(key, { brief, picked: [], searching: false });
       trackInbox("topic_searched", { stories: brief.stories.length });
       if (brief.stories.length) void loadAngles(key, brief.briefId, controller.signal);
       return true;
@@ -243,6 +257,9 @@ function useComposerActions(onConnectLinkedIn: () => void) {
   };
 
   const update = (key: string, change: Partial<Pick<Compose, "angle" | "take" | "body" | "tone" | "topic" | "shape">>) => {
+    // Typing in the post while Pundit is writing means the person is taking over: stop writing,
+    // so the result never replaces what they typed.
+    if (change.body !== undefined && get(key)?.generating) generations.current.get(key)?.abort();
     patch(key, change);
     if (change.body !== undefined || change.tone !== undefined) scheduleSave(key);
   };
@@ -390,15 +407,32 @@ function useComposerActions(onConnectLinkedIn: () => void) {
     finally { void invalidatePublishingQueries(); }
   };
 
-  const close = async (key: string) => {
+  /** Notes typed without post text can't become a draft; closing asks instead of losing them (user testing). */
+  const unsavedNotes = (compose: Compose) => !compose.body.trim() && Boolean(compose.angle.trim() || compose.take.trim());
+  const close = async (key: string, force = false) => {
     const compose = get(key);
     if (!compose) return;
+    if (!force && unsavedNotes(compose)) { patch(key, { confirmClose: true, minimized: false }); return; }
     try { await saveNow(key); } catch { return; }
     remove(key);
     if (compose.body.trim()) toast({ title: "Draft saved", description: "Find it in Drafts." });
   };
-  const discard = async (key: string) => {
-    if (!get(key)) return;
+  const keepAsNote = async (key: string) => {
+    const compose = get(key);
+    if (!compose) return;
+    const text = [compose.angle.trim() && `Angle: ${compose.angle.trim()}`, compose.take.trim() && `My take: ${compose.take.trim()}`,
+      compose.source && `Story: ${compose.source.headline}`].filter(Boolean).join("\n").slice(0, 1000);
+    try {
+      await apiRequest("POST", "/api/notes", { text });
+      remove(key);
+      toast({ title: "Saved to Notes", description: "Open Notes in the right rail to pick it up later." });
+    } catch (error) { patch(key, { confirmClose: false, notice: message(error, "Couldn't save the note. Your text is kept here.") }); }
+  };
+  const discard = async (key: string, confirmed = false) => {
+    const current = get(key);
+    if (!current) return;
+    // A draft with text is never deleted on one click (user testing lost a 3,231-character draft).
+    if (!confirmed && (current.body.trim() || current.draft)) { patch(key, { confirmDiscard: true, minimized: false }); return; }
     // Let an in-flight autosave finish first, so the draft it creates is the one deleted.
     clearTimeout(saveTimers.current.get(key));
     await (saveChains.current.get(key) ?? Promise.resolve());
@@ -422,12 +456,15 @@ function useComposerActions(onConnectLinkedIn: () => void) {
   };
   const value: ComposerValue = {
     inlineFor: sourceId => composes.find(compose => compose.mode === "inline" && compose.source?.id === sourceId),
-    openForStory: (source, inline) => {
+    floating: composes.some(compose => compose.mode === "float" && !compose.minimized),
+    openForStory: (source, inline, options) => {
       opened("story");
       const existing = ref.current.find(compose => compose.source?.id === source.id);
       if (existing) { patch(existing.key, { mode: inline ? "inline" : "float", minimized: false, focusToken: Date.now() }); return; }
       const compose = create({ source, mode: inline ? "inline" : "float", focusToken: Date.now() });
       if (inline) commit([...ref.current, compose]); else addWindow(compose);
+      // User testing: "Draft my take" opened an empty editor. It now drafts (Stop is always there).
+      if (options?.write) void generate(compose.key);
     },
     openBlank: angle => {
       opened("blank");
@@ -467,7 +504,7 @@ function useComposerActions(onConnectLinkedIn: () => void) {
       return "existing";
     },
   };
-  return { value, composes, pending, undoSeconds, ready, update, generate, post, schedule, close, discard, patch, finishPending,
+  return { value, composes, pending, undoSeconds, ready, requireReview, update, generate, post, schedule, close, discard, keepAsNote, patch, finishPending,
     searchTopic, togglePick, chooseAngle, saveStory, topicSuggestions,
     touch: (key: string) => { lastActive.current = key; },
     setUndoSeconds: (seconds: number) => { storeUndoSeconds(seconds); setUndoSeconds(seconds); },
@@ -504,6 +541,9 @@ export function InlineCompose({ compose }: Readonly<{ compose: Compose }>) {
 
 function ComposeCard({ compose }: Readonly<{ compose: Compose }>) {
   const actions = useContext(ActionsContext)!;
+  // "Post as" shows the connected account's name and photo, not a generic label (user testing).
+  const linkedIn = useQuery<{ instance?: { accountName?: string | null; profileImageUrl?: string | null } | null }>({ queryKey: LINKEDIN_STATUS_KEY, staleTime: 30_000 });
+  const linkedInAccount = linkedIn.data?.instance ?? null;
   const [picking, setPicking] = useState(false);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const float = compose.mode === "float";
@@ -556,7 +596,8 @@ function ComposeCard({ compose }: Readonly<{ compose: Compose }>) {
         <div className="flex min-h-9 items-center gap-2 border-b px-3 text-xs">
           <span className="w-16 shrink-0 text-muted-foreground">Post as</span>
           <Linkedin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span className="font-medium">{actions.ready ? "Your LinkedIn profile" : "LinkedIn not connected"}</span>
+          {actions.ready && linkedInAccount?.profileImageUrl && <img src={linkedInAccount.profileImageUrl} alt="" className="h-5 w-5 rounded-full" aria-hidden="true" />}
+          <span className="font-medium">{actions.ready ? (linkedInAccount?.accountName || "Your LinkedIn profile") : "LinkedIn not connected"}</span>
         </div>
         {topicMode ? <TopicPanel compose={compose} stories={stories} /> : <div className="flex min-h-9 items-center gap-2 border-b px-3 text-xs">
           <span className="w-16 shrink-0 text-muted-foreground">Based on</span>
@@ -565,7 +606,7 @@ function ComposeCard({ compose }: Readonly<{ compose: Compose }>) {
         <label className="flex min-h-9 items-center gap-2 border-b px-3 text-xs">
           <span className="w-16 shrink-0 text-muted-foreground">Angle</span>
           <input value={compose.angle} onChange={event => actions.update(compose.key, { angle: event.target.value })} maxLength={200}
-            placeholder="What is the point of this post?" className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none" />
+            placeholder="The one point you want to make (optional)" className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none" />
         </label>
         <textarea ref={bodyRef} value={compose.body} onChange={event => actions.update(compose.key, { body: event.target.value })} aria-label="Post text"
           placeholder="Write your post, or use Help me write below." className={cn("min-h-0 w-full flex-1 resize-none bg-transparent px-3 py-2 text-sm leading-relaxed outline-none", !float && "min-h-[10rem]")} data-testid="compose-body" />
@@ -577,7 +618,7 @@ function ComposeCard({ compose }: Readonly<{ compose: Compose }>) {
         <div className="mx-3 mb-2 flex flex-wrap items-center gap-1.5 rounded-md border bg-muted/40 p-1.5">
           <Sparkles className="ml-1 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
           <input value={compose.take} onChange={event => actions.update(compose.key, { take: event.target.value })} maxLength={2000} aria-label="Your take"
-            placeholder={compose.source ? "Your take (optional)" : !topicMode ? "Describe your idea" : stories && !stories.length ? "Your view on it (needed)" : "Your view (optional)"}
+            placeholder={!compose.source && !topicMode ? "Describe your idea" : stories && !stories.length ? "Your take: your opinion or experience (needed)" : "Your take: your opinion or experience (optional)"}
             className="h-8 min-w-[8rem] flex-1 rounded border bg-card px-2 text-xs outline-none focus:border-input" />
           {topicMode && stories && stories.length > 0 && <DropdownMenu>
             <DropdownMenuTrigger asChild><Button variant="outline" size="sm" className="h-8 gap-1 text-xs" aria-label={`Post shape: ${TOPIC_SHAPE_LABELS[compose.shape]}`}>{TOPIC_SHAPE_LABELS[compose.shape]}<ChevronDown className="h-3 w-3" aria-hidden="true" /></Button></DropdownMenuTrigger>
@@ -602,17 +643,37 @@ function ComposeCard({ compose }: Readonly<{ compose: Compose }>) {
             onClick={() => { actions.update(compose.key, { body: compose.previousBody! }); actions.patch(compose.key, { previousBody: undefined, notice: "Previous text restored." }); }}><Undo2 className="h-3.5 w-3.5" aria-hidden="true" /></Button>}
         </div>
         {(compose.notice || compose.saveError) && <p role="status" className={cn("mx-3 mb-2 text-xs", compose.saveError ? "text-destructive" : "text-muted-foreground")}>{compose.saveError ?? compose.notice}</p>}
+        {compose.confirmClose && <div role="alertdialog" aria-labelledby={`close-${compose.key}`} className="mx-3 mb-2 rounded-md border border-warning/40 bg-warning-subtle p-2 text-xs" data-testid="compose-confirm-close">
+          <p id={`close-${compose.key}`} className="font-medium">Your angle isn't saved yet</p>
+          <p className="text-muted-foreground">There's no post text, so it can't be saved as a draft. Keep it in Notes?</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" className="h-7 text-xs" onClick={() => void actions.keepAsNote(compose.key)}>Save to Notes</Button>
+            <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => void actions.close(compose.key, true)}>Discard</Button>
+            <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => actions.patch(compose.key, { confirmClose: false })}>Keep editing</Button>
+          </div>
+        </div>}
+        {compose.confirmDiscard && <div role="alertdialog" aria-labelledby={`discard-${compose.key}`} className="mx-3 mb-2 rounded-md border border-destructive/40 bg-destructive/5 p-2 text-xs" data-testid="compose-confirm-discard">
+          <p id={`discard-${compose.key}`} className="font-medium">Delete this draft?</p>
+          <p className="text-muted-foreground">It's removed from Drafts. This can't be undone.</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" variant="destructive" className="h-7 text-xs" onClick={() => void actions.discard(compose.key, true)} data-testid="button-confirm-discard">Delete draft</Button>
+            <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => actions.patch(compose.key, { confirmDiscard: false })}>Keep it</Button>
+          </div>
+        </div>}
         <footer className="flex shrink-0 items-center gap-1 border-t px-2 py-2">
           <span className="inline-flex overflow-hidden rounded-md">
-            <Button className="rounded-r-none px-5" disabled={(empty || over) && actions.ready} onClick={() => void actions.post(compose.key)} data-testid="button-compose-post">
-              {actions.ready ? "Post" : "Connect LinkedIn"}
+            {/* One rule everywhere: this click is the review of exactly this text, with an undo window. */}
+            <Button className="rounded-r-none px-5" disabled={(empty || over) && actions.ready} onClick={() => void actions.post(compose.key)} data-testid="button-compose-post"
+              title={actions.ready ? `Posts exactly this text to LinkedIn after a ${actions.undoSeconds}-second undo window${actions.requireReview ? ", and records your review of it" : ""}.` : undefined}>
+              {actions.ready ? (actions.requireReview ? "Approve & post" : "Post") : "Connect LinkedIn"}
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild><Button className="rounded-l-none border-l border-primary-foreground/30 px-2" disabled={empty || over || !actions.ready} aria-label="Schedule options"><ChevronDown className="h-4 w-4" aria-hidden="true" /></Button></DropdownMenuTrigger>
               <DropdownMenuContent align="start" side="top">
                 <DropdownMenuLabel>Schedule post</DropdownMenuLabel>
                 <DropdownMenuItem onSelect={() => void actions.schedule(compose.key, tomorrow)}>Tomorrow morning<span className="ml-auto pl-4 text-xs text-muted-foreground">{scheduleLabel(tomorrow)}</span></DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void actions.schedule(compose.key, weekday)}>Next weekday morning<span className="ml-auto pl-4 text-xs text-muted-foreground">{scheduleLabel(weekday)}</span></DropdownMenuItem>
+                {/* On a weekday both mean the same slot; offer it once (user testing). */}
+                {weekday.getTime() !== tomorrow.getTime() && <DropdownMenuItem onSelect={() => void actions.schedule(compose.key, weekday)}>Next weekday morning<span className="ml-auto pl-4 text-xs text-muted-foreground">{scheduleLabel(weekday)}</span></DropdownMenuItem>}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => setPicking(true)}><CalendarClock className="mr-2 h-4 w-4" aria-hidden="true" />Pick date & time…</DropdownMenuItem>
               </DropdownMenuContent>
@@ -668,7 +729,7 @@ function TopicPanel({ compose, stories }: Readonly<{ compose: Compose; stories?:
       {showStories && (stories.length === 0
         ? <p role="status" className="pb-1 pl-[4.5rem] text-muted-foreground">No recent stories on this topic. Add your view below and Pundit writes an opinion post that makes no factual claims.</p>
         : <section aria-label="Related stories" className="pl-[4.5rem]">
-          <p className="flex items-center justify-between pb-0.5 text-muted-foreground"><span>Related stories{compose.brief?.searchedFor ? ` for “${compose.brief.searchedFor}”` : ""}</span><span>{compose.picked.length} of {stories.length} ticked</span></p>
+          <p className="flex items-center justify-between pb-0.5 text-muted-foreground"><span>Related stories{compose.brief?.searchedFor ? ` for “${compose.brief.searchedFor}”` : ""}</span><span>{compose.picked.length ? `${compose.picked.length} of ${stories.length} ticked` : "Tick the ones to write from"}</span></p>
           <ul className="max-h-40 space-y-1 overflow-y-auto pr-1">
             {stories.map(story => {
               const saved = compose.savedStories.includes(story.id);
@@ -685,9 +746,10 @@ function TopicPanel({ compose, stories }: Readonly<{ compose: Compose; stories?:
               </li>;
             })}
           </ul>
-          {(compose.anglesLoading || (compose.angles?.length ?? 0) > 0) && <div className="flex flex-wrap items-center gap-1 pt-1" role="group" aria-label="Angle ideas">
+          {(compose.anglesLoading || compose.anglesError || (compose.angles?.length ?? 0) > 0) && <div className="flex flex-wrap items-center gap-1 pt-1" role="group" aria-label="Angle ideas">
             <span className="text-muted-foreground">Angles:</span>
             {compose.anglesLoading && <span className="text-muted-foreground" role="status">thinking…</span>}
+            {compose.anglesError && <span className="text-muted-foreground" role="status" data-testid="text-angles-error">{compose.anglesError}</span>}
             {compose.angles?.map(angle => <button key={angle.title} type="button" title={angle.why}
               className={cn("rounded-full border px-2 py-0.5 text-left hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring", compose.angle === angle.title && "border-primary bg-primary/10")}
               onClick={() => actions.chooseAngle(compose.key, angle)}>{angle.title}</button>)}

@@ -10,7 +10,8 @@ describe("honest article date labels", () => {
   });
   it("shows date-only precision without timezone conversion and validated instants as Published", () => {
     const qualityMetadata = { date: { quality: "valid", precision: "day", day: "2020-01-01" } } as ArticleQuality;
-    expect(articleDateLabel({ ...item, qualityMetadata })).toBe("Published 2020-01-01 (date only)");
+    // A date-only value is shown as that calendar day, never shifted by the reader's time zone.
+    expect(articleDateLabel({ ...item, qualityMetadata })).toMatch(/^Published (1 Jan 2020|Jan 1, 2020)$/);
     expect(articleDateLabel({ ...item, publishedAt: new Date("2020-01-01"), qualityMetadata: { ...qualityMetadata, date: { ...qualityMetadata.date, precision: "instant" } } })).toMatch(/^Published /);
   });
 });

@@ -6,6 +6,8 @@ import { pinnedPublicAgent, SafeOutboundError } from "./safeOutbound.js";
 export { withAbort } from "./safeOutbound.js";
 
 export class CrawlError extends Error {
+  /** The HTTP status behind an "http" failure, when there was one. */
+  status?: number;
   constructor(public readonly code: string, message: string, public readonly sources: SourceFailure["sources"] = []) {
     super(message);
     this.name = "CrawlError";
@@ -124,7 +126,11 @@ async function fetchHop(url: URL, signal: AbortSignal, options: CrawlOptions, ma
       || response.headers.has("x-datadome") || (response.status === 403 && response.headers.get("server") === "cloudflare")) {
       throw new CrawlError("challenge", "This publisher actively blocks automated readers, not just this app.");
     }
-    if (!response.ok) throw new CrawlError("http", `The source returned HTTP ${response.status}. It may be unavailable or restrict automated access.`);
+    if (!response.ok) {
+      const failure = new CrawlError("http", `The source returned HTTP ${response.status}. It may be unavailable or restrict automated access.`);
+      failure.status = response.status;
+      throw failure;
+    }
     if (Number(response.headers.get("content-length")) > maxBytes) throw new CrawlError("size", "The source response exceeds the crawl size limit.");
     // node-fetch enforces `size` on the decompressed stream, including chunked responses.
     const bytes = options.binary && options.method !== "HEAD" ? Buffer.from(await response.arrayBuffer()) : undefined;

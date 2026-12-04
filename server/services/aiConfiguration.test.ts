@@ -12,7 +12,7 @@ describe("aiConfigurationProblem", () => {
 
   it("names the missing setting, and the default provider when none was chosen", () => {
     expect(aiConfigurationProblem({ AI_PROVIDER: "gemini", OPENROUTER_API_KEY: "k" }))
-      .toBe('AI writing is off: AI_PROVIDER is gemini, but GEMINI_API_KEY or AI_INTEGRATIONS_GEMINI_API_KEY isn\'t set. Drafts and Pundit\'s setup will fail with "AI generation is not configured correctly".');
+      .toBe('AI writing is off: AI_PROVIDER is gemini, but GEMINI_API_KEY or AI_INTEGRATIONS_GEMINI_API_KEY isn\'t set. Drafts and Pundit\'s setup will fail with ai_configuration.');
     expect(aiConfigurationProblem({})).toContain("AI_PROVIDER isn't set, so the provider defaults to openrouter, but OPENROUTER_API_KEY");
     expect(aiConfigurationProblem({ AI_PROVIDER: "openai", OPENAI_API_KEY: "  " })).toContain("but OPENAI_API_KEY isn't set");
   });

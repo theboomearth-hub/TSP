@@ -53,6 +53,9 @@ beforeAll(async () => {
         if (url === "/api/inbox?status=active") return json(db().records ?? []);
         if (url.startsWith("/api/inbox?")) return json([]);
         if (url === "/api/inbox/visit") return json({ previousVisitAt: null, currentVisitAt: new Date().toISOString() });
+        // The story page reads the article's brief; Draft my take starts writing (unavailable here, so typed text stays).
+        if (method === "GET" && /^\\/api\\/inbox\\/[^/]+\\/detail$/.test(url)) return json({ summary: null, keyFacts: [], basis: "unreadable" });
+        if (method === "POST" && url.startsWith("/api/instant-review/")) return json({ code: "ai_unavailable", message: "Pundit's writing service is temporarily unavailable." }, 503);
         if (method === "POST" && /^\\/api\\/inbox\\/[^/]+\\/read$/.test(url)) return json({ id: url.split("/")[3], readAt: new Date().toISOString() });
         if (url === "/api/trends") return json([]);
         if (url.startsWith("/api/drafts?")) return json([]);
@@ -267,6 +270,34 @@ describe("Topic discovery: strategy, ideas, check-in and plan", () => {
     await page.getByTestId("plan-entry-moment").getByRole("button", { name: "Draft this" }).click();
     await expect.poll(async () => (await calls("PATCH", new RegExp(`^/api/ideas/${ideaId("moment", "m1", "lead")}$`))).map(call => call.body.state)).toEqual(["used"]);
     await browserExpect(page.getByTestId("plan-entry-moment")).toHaveCount(0);
+  }, 30_000);
+
+  it("opens the plan at the suggestion picked on the Calendar, with its Draft this focused", async () => {
+    const db = { strategy: { ...savedStrategy, cadence: { postsPerWeek: 7, slots: [] } }, revision: 1 };
+    const short = { width: 1440, height: 600 };
+    await mount("/dashboard?folder=ideas&view=plan", db, short);
+    await browserExpect(page.getByTestId("plan-entry-suggestion").nth(9)).toBeAttached();
+    const key = (await page.getByTestId("plan-entry-suggestion").nth(9).getAttribute("data-plan-entry"))!;
+    expect(key).toMatch(/^slot:/);
+    expect(await page.evaluate(() => (window as any).__unexpected)).toEqual([]);
+    await page.close();
+
+    await mount(`/dashboard?folder=ideas&view=plan&entry=${encodeURIComponent(key)}`, db, short);
+    const row = page.locator(`[data-plan-entry="${key}"]`);
+    await browserExpect(row).toHaveAttribute("aria-current", "true");
+    await browserExpect(row.getByTestId("button-plan-draft")).toBeFocused();
+    await browserExpect(row).toBeInViewport();
+    expect(await page.locator("[data-plan-entry][aria-current]").count()).toBe(1);
+    // Only the plan list scrolls; the page and header stay put. Looking writes nothing.
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    expect(await page.evaluate(() => (window as any).__calls.filter((call: Call) => call.method !== "GET"))).toEqual([]);
+    expect(await page.evaluate(() => (window as any).__unexpected)).toEqual([]);
+    await page.close();
+
+    // A suggestion that has since moved (or passed) says so instead of pointing at the wrong idea.
+    await mount(`/dashboard?folder=ideas&view=plan&entry=${encodeURIComponent("slot:2000-01-01T09:00:00.000Z")}`, db, short);
+    await browserExpect(page.getByTestId("plan-agenda")).toContainText("That suggestion has changed since you opened it.");
+    expect(await page.locator("[data-plan-entry][aria-current]").count()).toBe(0);
   }, 30_000);
 
   it("guides people to Strategy when there are no ideas, and fits a 390px screen", async () => {

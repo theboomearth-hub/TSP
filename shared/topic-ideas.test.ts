@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  headlineFromNote,
   buildPlan, contentStrategySchema, diversify, effectiveSlots, extraIdeaIdsSchema, generateIdeas, groupPlanByWeek, ideaId, mergeMomentIdeas, momentIdeaId, momentIdeas, parseMoments,
   placeMoments, rankIdeas, suggestStrategy, weekStartOf, zonedParts, zonedTimeToUtc,
   type ContentStrategy, type IdeaInputs, type RankedIdea, type TopicIdea,
@@ -255,5 +256,19 @@ describe("moments", () => {
     expect(mergeMomentIdeas({ ideas: base, states: {} }, [idea])[1].id).toBe(idea.id);
     expect(mergeMomentIdeas({ ideas: base, states: { [idea.id]: "dismissed" } }, [idea]).some(entry => entry.id === idea.id)).toBe(false);
     expect(mergeMomentIdeas({ ideas: base, states: { [idea.id]: "saved" } }, [idea])[0]).toMatchObject({ id: idea.id, state: "saved" });
+  });
+});
+
+describe("headlineFromNote (user testing: a raw instruction became an idea title)", () => {
+  it("drops the instruction and fixes common acronyms and names, keeping the person's words", () => {
+    expect(headlineFromNote("Write a article on Anthropic ipo and how india should be looking at AI companies"))
+      .toBe("Anthropic IPO and how India should be looking at AI companies");
+    expect(headlineFromNote("  please draft a linkedin post about our dooh launch in mumbai. "))
+      .toBe("Our DOOH launch in Mumbai");
+  });
+
+  it("leaves an ordinary note alone apart from the first capital", () => {
+    expect(headlineFromNote("shipped the pricing page")).toBe("Shipped the pricing page");
+    expect(headlineFromNote("Why do agencies still buy OOH by the week?")).toBe("Why do agencies still buy OOH by the week?");
   });
 });

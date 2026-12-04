@@ -124,7 +124,8 @@ export function TeamSettings() {
         </Table>}
 
         {isAdminPlus && <div className="space-y-3 border-t pt-4">
-          <p className="text-sm font-medium">Invite someone</p>
+          <p className="text-sm font-medium">Add a teammate to this workspace</p>
+          <p className="text-xs text-muted-foreground">They work on this workspace's drafts with you. To recommend TheSocialPundit to a friend for their own account, use Settings → Invite friends.</p>
           <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => { event.preventDefault(); if (inviteEmailValid && !invite.isPending) invite.mutate(); }}>
             <Field id="team-invite-email" label="Email" className="min-w-56 flex-1" render={(controlProps) => <Input {...controlProps} type="email" required maxLength={254} value={inviteEmail} onChange={(event) => { setInviteEmail(event.target.value); setInviteEmailValid(event.target.validity.valid); }} />} />
             <Field id="team-invite-role" label="Role" render={(controlProps) => <NativeSelect {...controlProps} className="w-32" value={inviteRole} onChange={(event) => setInviteRole(event.target.value as InvitableTenantRole)}>

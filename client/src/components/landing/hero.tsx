@@ -65,7 +65,7 @@ export function Hero() {
             ) : (
               <>
                 <Button asChild size="lg" className="h-12 px-6 text-base shadow-lg shadow-primary/15" data-testid="button-cta-primary">
-                  <Link href="/sign-up">Build my LinkedIn presence<ArrowRight className="ml-1 h-4 w-4" aria-hidden="true" /></Link>
+                  <Link href="/sign-up">Start free<ArrowRight className="ml-1 h-4 w-4" aria-hidden="true" /></Link>
                 </Button>
                 <Button asChild variant="outline" size="lg" className="h-12 px-6 text-base bg-card" data-testid="link-cta-how-it-works">
                   <Link href="/how-it-works">See how it works</Link>
@@ -93,7 +93,7 @@ export function Hero() {
                 </span>
                 <div>
                   <p className="text-sm font-semibold text-white">Today&apos;s authority brief</p>
-                  <p className="text-xs text-white/55">Personalised for your expertise</p>
+                  <p className="text-xs text-white/55">Personalized for your expertise</p>
                 </div>
               </div>
               <span className="hidden items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-white/65 sm:flex">

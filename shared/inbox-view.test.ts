@@ -95,3 +95,11 @@ describe("List time and selection", () => {
     expect(selectionAfterRemoval(["a"], new Set(["a"]), "a")).toBeNull();
   });
 });
+
+describe("list dates agree with the story page (user testing: 27 Nov in the list, 26/11/2026 on the page)", () => {
+  it("shows the publisher's date when known, else when the story was found", () => {
+    const now = new Date(2026, 10, 30, 15, 0);
+    expect(inboxTimeLabel({ id: "x", headline: "", source: "", publishedAt: new Date(2026, 10, 26, 8).toISOString(), createdAt: new Date(2026, 10, 27, 11).toISOString() }, now, "en-US")).toBe("Nov 26");
+    expect(inboxTimeLabel({ id: "x", headline: "", source: "", publishedAt: new Date(2027, 0, 1).toISOString(), createdAt: new Date(2026, 10, 27, 11).toISOString() }, now, "en-US")).toBe("Nov 27");
+  });
+});

@@ -24,7 +24,7 @@ import { requirePermission } from "./middlewares/requirePermission";
 import { canonicalHostRedirect, canonicalPathRedirect, cloudRunHostNoindex } from "./middlewares/canonicalHost";
 import { captureCors, isCapturePath } from "./services/captureTokens";
 import { INBOUND_EMAIL_PATH, inboundEmailGate, inboundEmailJson } from "./services/inboundEmail";
-import { aiConfigurationProblem } from "./services/openRouter";
+import { aiConfigurationProblem, aiHealth } from "./services/openRouter";
 
 export const app = express();
 // Advertises the framework to scanners and serves no client.
@@ -162,8 +162,13 @@ app.get("/readyz", async (_req, res) => {
     await pool.query("SELECT 1");
     const queue = await getQueueHealth();
     const jobsRequired = process.env.NODE_ENV === "production" && process.env.BACKGROUND_JOBS_ENABLED === "true";
-    const ready = !jobsRequired || (queue.reachable && queue.queuesReady);
-    res.status(ready ? 200 : 503).json({ status: ready ? "ok" : "not_ready", database: "ok", queue, jobsRequired });
+    // A production build without an AI key cannot do its core job, so the release gate
+    // (candidate and promote readiness checks) refuses it. A provider rejecting a key that is
+    // set is reported as `ai: "failing"` without failing readiness, to avoid flapping.
+    const ai = aiHealth();
+    const aiRequired = process.env.NODE_ENV === "production";
+    const ready = (!jobsRequired || (queue.reachable && queue.queuesReady)) && (!aiRequired || ai.configured);
+    res.status(ready ? 200 : 503).json({ status: ready ? "ok" : "not_ready", database: "ok", queue, jobsRequired, ai: ai.status, aiConfigured: ai.configured });
   } catch (error) {
     console.error("[readyz] readiness check failed:", error);
     res.status(503).json({ status: "not_ready", database: "error" });
@@ -223,6 +228,7 @@ app.get("/api/diagnostics", (req, res, next) => {
       services: {
         database: "ok",
         queue,
+        ai: aiHealth(),
       },
     });
   } catch (error) {

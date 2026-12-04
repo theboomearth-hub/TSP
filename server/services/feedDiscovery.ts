@@ -4,6 +4,7 @@ import { isSingleArticle, requireReadableHtml } from "./crawlerHtml.js";
 import { extractArticleFromHtml } from "./urlFetcher.js";
 import { extractListingLinks } from "./webpageScraper.js";
 import { parseFeedContent } from "./universalFeedParser.js";
+import { knownFeedsFor, siteSearchFeedUrl } from "./knownFeeds.js";
 
 /**
  * Live, multi-signal feed discovery for any site a user adds — replaces the
@@ -45,6 +46,8 @@ export interface DiscoveredFeed {
 }
 export interface FeedDiscoveryError {
   error: string;
+  /** Crawler failure category, for fixed user-facing reasons (never the raw message). */
+  code?: string;
 }
 
 interface FetchedPage {
@@ -91,6 +94,18 @@ async function tryParse(url: string): Promise<boolean> {
   if (!text) return false;
   const items = await parseFeedContent(text);
   return Boolean(items && items.length > 0);
+}
+
+/** The site refused an automated reader (bot challenge, 401/403/429/451), not "this URL is wrong". */
+function refusedAutomatedReader(error: unknown): boolean {
+  if (!(error instanceof CrawlError)) return false;
+  return error.code === "challenge" || (error.code === "http" && [401, 403, 429, 451].includes(error.status ?? 0));
+}
+
+/** A public DNS name: never an IP literal, a single label or an internal suffix. */
+function isPublicHostname(host: string): boolean {
+  return /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(host)
+    && !/\.(?:internal|local|localhost|lan|home|corp|test|invalid|example)$/i.test(host);
 }
 
 function bareHost(url: string): string | null {
@@ -393,7 +408,8 @@ export async function discoverFeed(input: string, parentSignal?: AbortSignal): P
   try {
     return await discoveryContext.run({ signal, pages: new Map(), budget: { requests: 24, bytes: 4 * 1024 * 1024 } }, () => discoverExplicitFeed(input));
   } catch (error) {
-    return { error: signal.aborted ? "Discovery exceeded its time budget. Try a direct feed URL or retry later." : crawlErrorMessage(error) };
+    return { error: signal.aborted ? "Discovery exceeded its time budget. Try a direct feed URL or retry later." : crawlErrorMessage(error),
+      code: signal.aborted ? "timeout" : error instanceof CrawlError ? error.code : undefined };
   } finally {
     clearTimeout(timer);
     controller.abort();
@@ -412,8 +428,26 @@ async function discoverExplicitFeed(input: string): Promise<DiscoveredFeed | Fee
   const platformResult = await resolveKnownPlatform(explicitBaseUrl);
   if (platformResult) return { ...platformResult, feedUrl: (await fetchWithGuard(platformResult.feedUrl)).url };
 
-  // Initial errors are fatal: do not turn an inaccessible URL into an unrelated source.
-  const page = await fetchWithGuard(explicitBaseUrl);
+  // A publisher whose homepage blocks automated readers but publishes a feed we have verified.
+  const host = bareHost(explicitBaseUrl);
+  for (const known of knownFeedsFor(host)) {
+    if (await tryParse(known)) return { name: host || name, feedUrl: known, sourceType: "feed" };
+  }
+
+  // Initial errors are fatal: do not turn an inaccessible URL into an unrelated source. A block
+  // (403, bot challenge, refused connection) is retried only on the SAME site: its conventional
+  // feed paths first, then a news search restricted to that site.
+  let page: Awaited<ReturnType<typeof fetchWithGuard>>;
+  try {
+    page = await fetchWithGuard(explicitBaseUrl);
+  } catch (error) {
+    if (!refusedAutomatedReader(error) || !host || !isPublicHostname(host)) throw error;
+    const feedUrl = await findFeedOnDomain(explicitBaseUrl);
+    if (feedUrl) return { name: bareHost(feedUrl) || name, feedUrl, sourceType: "feed" };
+    const siteFeed = siteSearchFeedUrl(host);
+    if (await tryParse(siteFeed)) return { name: host, feedUrl: siteFeed, sourceType: "feed" };
+    throw error;
+  }
   const items = await parseFeedContent(page.text);
   if (items) return { name: bareHost(page.url) || name, feedUrl: page.url, sourceType: "feed" };
   requireReadableHtml(page);

@@ -161,6 +161,9 @@ beforeAll(async () => {
         if (url === "/api/integrations") return new Response(JSON.stringify(s.integrations));
         if (url === "/api/publishing-rules") return new Response(JSON.stringify(s.rules));
         if (String(url).includes("/status")) return new Response(JSON.stringify(s.connections?.[String(url).split("/")[3]] ?? { connected: true, assessment: { canPublish: true, status: "connected" } }));
+        // Calendar reads the layout and, in the Inbox layout only, the 30-day plan. Default: Classic, no plan.
+        if (url === "/api/features") return new Response(JSON.stringify(s.features || {}));
+        if (String(url).startsWith("/api/plan?")) return new Response(JSON.stringify(s.plan || { timezone: "UTC", from: "2026-09-17", to: "2026-10-17", days: 30, postsPerWeek: 0, hasStrategy: false, entries: [], states: {} }));
         throw new Error("Unmocked URL: " + url);
       };
       function JobHarness() {
@@ -280,7 +283,7 @@ describe("tour with real publishing controls", () => {
     await submit.click();
     await browserExpect.poll(() => page.evaluate(() => (window as any).__toasts.some((toast: { description: string }) => toast.description === "Schedule not saved"))).toBe(true);
     if (width < 900) {
-      await browserExpect(page.getByRole("button", { name: "Show guide, step 12 of 13" })).toBeVisible();
+      await browserExpect(page.getByRole("button", { name: "Show guide, step 9 of 10" })).toBeVisible(); // Workspace steps only.
     } else await browserExpect(page.getByTestId("dialog-app-tour")).toContainText("Confirm your publishing choice");
     await change({ failSchedule: false });
     await dialog.getByRole("checkbox", { name: "I confirm this exact text, destinations and timezone." }).check();
@@ -504,6 +507,7 @@ describe("content library redesign", () => {
     await page.getByLabel("Search drafts", { exact: true }).fill("missing words");
     await browserExpect(page.getByText("No matching posts", { exact: true })).toBeVisible();
     await browserExpect(page.locator('[data-testid^="card-draft-"]')).toHaveCount(0);
+    await page.keyboard.press("Escape"); // Close the filter panel first, as a person would.
     await page.getByRole("button", { name: "Clear filters", exact: true }).click();
     await browserExpect(rows()).toHaveCount(4);
     await page.getByTestId("tab-attention").click();
@@ -518,6 +522,7 @@ describe("content library redesign", () => {
     await page.getByRole("button", { name: "Filter", exact: true }).click();
     await page.getByLabel("Filter by platform").selectOption("twitter");
     await browserExpect(page.getByText("1 not in this view", { exact: false })).toBeVisible();
+    await page.keyboard.press("Escape"); // Close the filter panel first, as a person would.
     await page.getByRole("button", { name: "Schedule 2 selected", exact: true }).click();
     await browserExpect(page.getByRole("dialog")).toContainText(draft().content);
     await browserExpect(page.getByRole("dialog")).toContainText(draft("other").content);
@@ -542,9 +547,9 @@ describe("content library redesign", () => {
     await page.getByTestId("tab-published").click();
     await browserExpect(preview().locator("#draft-content-long")).toHaveText(longText);
     expect(await preview().locator("#draft-content-long").evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
-    await page.getByRole("button", { name: "Show publishing receipts", exact: true }).click();
+    await page.getByRole("button", { name: "Show delivery history", exact: true }).click();
     await page.getByTestId("button-preview-other").click();
-    await browserExpect(page.getByRole("button", { name: "Show publishing receipts", exact: true })).toBeVisible();
+    await browserExpect(page.getByRole("button", { name: "Show delivery history", exact: true })).toBeVisible();
     expect((await calls()).filter((call: { url: string }) => call.url === "/api/drafts/other/publish-logs")).toHaveLength(0);
   });
   it("shows connection blockers only in the selected preview and keeps review scheduling accessible", async () => {
@@ -596,7 +601,8 @@ describe("content library redesign", () => {
     await browserExpect(page.getByTestId("content-row-legacy")).toContainText("Check delivery");
     await page.getByTestId("button-preview-unknown").click();
     await browserExpect(page.getByTestId("button-edit-preview-unknown")).toBeDisabled();
-    await browserExpect(preview()).toContainText("delivery could have succeeded");
+    await browserExpect(preview()).toContainText("Needs checking");
+    await browserExpect(preview()).toContainText("Is this post on LinkedIn?");
   });
 });
 
@@ -786,6 +792,29 @@ describe("calendar planner redesign", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await browserExpect(region.getByRole("button", { name: /^Reschedule/ })).toBeVisible();
   });
+  it("fills empty days with plan suggestions that open the plan, without counting them as posts", async () => {
+    const slot = (at: string, title: string, id: string) => ({ kind: "suggestion", key: `slot:${at}`, date: at.slice(0, 10), time: "09:00", at,
+      idea: { id: id.repeat(16), title, angle: `Why ${title} matters`, pillar: null, kind: "pillar", why: "", score: 1, state: null } });
+    await mount("calendar", { features: { linkedinInbox: true }, plan: { timezone: "America/Los_Angeles", from: "2026-09-17", to: "2026-10-17", days: 30, postsPerWeek: 2, hasStrategy: true, states: {}, entries: [
+      slot("2026-09-16T16:00:00.000Z", "Yesterday's idea", "a"),
+      slot("2026-09-22T16:00:00.000Z", "Lessons from a launch", "b"),
+      { kind: "open", key: "slot:2026-09-24T16:00:00.000Z", date: "2026-09-24", time: "09:00", at: "2026-09-24T16:00:00.000Z" },
+    ] } });
+    const name = "Suggested: Lessons from a launch";
+    await browserExpect(page.getByRole("link", { name, exact: true })).toHaveCount(1);
+    await browserExpect(page.getByTestId("calendar-count")).toHaveText("0 posts this month · 1 suggestion from your plan");
+    await browserExpect(page.getByText("Yesterday's idea")).toHaveCount(0);
+    await browserExpect(day("2026-09-22")).toHaveAttribute("aria-label", "Tuesday, September 22, 2026, 0 posts, 1 suggestion");
+    await day("2026-09-22").click();
+    await page.keyboard.press("Tab");
+    await browserExpect(page.locator('[data-calendar-day="2026-09-22"]').getByRole("link", { name, exact: true })).toBeFocused();
+    const region = page.getByRole("region", { name: "Selected day", exact: true });
+    await browserExpect(region.getByRole("link", { name, exact: true })).toContainText("Draft it from your plan");
+    await browserExpect(region).not.toContainText("Nothing planned yet");
+    await region.getByRole("link", { name, exact: true }).click();
+    await browserExpect.poll(() => page.evaluate(() => location.pathname + location.search)).toBe(`/dashboard?folder=ideas&view=plan&entry=${encodeURIComponent("slot:2026-09-22T16:00:00.000Z")}`);
+    expect((await calls()).filter((call: { url: string }) => call.url.startsWith("/api/plan?"))).toHaveLength(1);
+  });
 });
 
 describe("UX-07 and UX-08 counts and scheduling intent (isolated browser)", () => {
@@ -871,8 +900,9 @@ describe("UX-07 and UX-08 counts and scheduling intent (isolated browser)", () =
     const save = page.getByTestId("button-save-edit");
     const text = `${"x".repeat(256)} https://a.test/${"y".repeat(800)}`;
     await input.fill(text);
-    await browserExpect(page.getByRole("dialog")).toContainText("280 / 280 platform characters (X links count as 23)");
-    await browserExpect(page.getByRole("dialog")).toContainText(`${text.length} / 5000 raw characters`);
+    // One counter, in the platform's terms (user testing: a second "raw characters (UTF-16)" counter).
+    await browserExpect(page.getByRole("dialog")).toContainText("280 / 280 (X links count as 23)");
+    await browserExpect(page.getByRole("dialog")).not.toContainText("raw characters");
     await browserExpect(save).toBeEnabled();
     await input.fill(`${text}!`); await browserExpect(save).toBeDisabled();
     await input.fill("😀".repeat(140)); await browserExpect(save).toBeEnabled();
@@ -881,7 +911,7 @@ describe("UX-07 and UX-08 counts and scheduling intent (isolated browser)", () =
     await input.fill("https://a.test/" + "x".repeat(5000 - "https://a.test/".length)); await browserExpect(save).toBeEnabled();
     await input.fill("https://a.test/" + "x".repeat(5001 - "https://a.test/".length));
     await browserExpect(input).toHaveAttribute("aria-invalid", "true");
-    await browserExpect(page.getByRole("alert")).toContainText("Application storage limit exceeded: 5001/5000");
+    await browserExpect(page.getByRole("alert")).toContainText("too long to save: 5,001 of 5,000 characters");
     await browserExpect(save).toBeDisabled();
     await input.fill(text); await save.click();
     expect((await calls()).filter((call: any) => call.method === "PATCH").map((call: any) => call.body)).toEqual([{ content: text, expectedContent: draft().content, expectedUpdatedAt: draft().updatedAt }]);
@@ -894,8 +924,8 @@ describe("UX-07 and UX-08 counts and scheduling intent (isolated browser)", () =
     await browserExpect(dialog.getByRole("checkbox", { name: "Twitter/X", exact: true })).toBeChecked();
     await browserExpect(dialog.getByRole("checkbox", { name: "LinkedIn", exact: true })).not.toBeChecked();
     await browserExpect(dialog.getByTestId("schedule-exact-text")).toHaveText(text);
-    await browserExpect(dialog).toContainText("Twitter/X: 280/280 platform characters (X links count as 23)");
-    await browserExpect(dialog).toContainText(`${text.length}/5000 raw characters`);
+    await browserExpect(dialog).toContainText("Twitter/X: 280 / 280 characters (X links count as 23)");
+    await browserExpect(dialog).not.toContainText("raw characters");
     await browserExpect(submit).toBeDisabled();
     expect((await calls()).filter((call: any) => call.method !== "GET")).toEqual([]);
     await confirmation.check(); await browserExpect(submit).toBeEnabled();
@@ -903,21 +933,22 @@ describe("UX-07 and UX-08 counts and scheduling intent (isolated browser)", () =
     expect((await calls()).filter((call: any) => call.method !== "GET").map((call: any) => call.body)).toEqual([{ publishAt: "2026-09-20T13:15:00.000Z", platforms: ["twitter"], consent: consentForFixture(current) }]);
   });
 
-  it.each(["modal", "calendar"] as const)("repairs review in %s without auto approval, scheduling, or losing date/time", async surface => {
+  it.each(["modal", "calendar"] as const)("approves the exact revision together with scheduling in %s: one confirmation, no separate approval", async surface => {
+    // User testing: three approval steps, one of them circular. The confirmation that shows the
+    // exact text, destinations and time is now the review.
     const original = draft();
     const { dialog, date, time, confirmation, submit } = await beginSchedule(surface, { profile: { ...fixture().profile, requirePublishReview: true } });
     await time.fill("20:10");
-    await browserExpect(dialog).toContainText("No alternative was selected automatically");
-    await browserExpect(dialog.getByRole("checkbox", { name: "Twitter/X", exact: true })).not.toBeChecked();
-    expect((await calls()).filter((call: any) => call.method !== "GET")).toEqual([]);
-    await dialog.getByRole("button", { name: "I reviewed this exact draft — approve publishing" }).click();
     await browserExpect(dialog.getByRole("checkbox", { name: "LinkedIn", exact: true })).toBeChecked();
+    expect(await dialog.getByRole("button", { name: "I reviewed this exact draft — approve publishing" }).count()).toBe(0);
+    await browserExpect(dialog).not.toContainText("approve this exact draft in Publishing options first");
+    await browserExpect(dialog).toContainText("Confirming also records your review of this exact text");
     await browserExpect(date).toHaveValue("2026-09-20"); await browserExpect(time).toHaveValue("20:10");
-    await browserExpect(submit).toBeDisabled();
-    expect((await calls()).filter((call: any) => call.method !== "GET").map((call: any) => ({ url: call.url, body: call.body }))).toEqual([{ url: "/api/drafts/d/approve-publishing", body: { content: original.content, updatedAt: original.updatedAt } }]);
+    expect((await calls()).filter((call: any) => call.method !== "GET")).toEqual([]);
     await confirmation.check(); await submit.dblclick();
     const writes = (await calls()).filter((call: any) => call.method !== "GET");
     expect(writes).toHaveLength(2);
+    expect(writes[0]).toMatchObject({ url: "/api/drafts/d/approve-publishing", body: { content: original.content, updatedAt: original.updatedAt } });
     expect(writes[1]).toMatchObject({ url: "/api/drafts/d/schedule", body: { platforms: ["linkedin"], publishAt: "2026-09-20T14:40:00.000Z" } });
   });
 
@@ -943,22 +974,23 @@ describe("UX-07 and UX-08 counts and scheduling intent (isolated browser)", () =
     await confirmation.check(); await browserExpect(submit).toBeEnabled();
   });
 
-  it("requires explicit re-review after a stale approval response and retains the modal context", async () => {
-    const { dialog, date, time, submit } = await beginSchedule("modal", { profile: { ...fixture().profile, requirePublishReview: true } });
+  it("refuses a stale revision at confirmation, schedules nothing, and keeps the modal context", async () => {
+    const { dialog, date, time, confirmation, submit } = await beginSchedule("modal", { profile: { ...fixture().profile, requirePublishReview: true } });
     await time.fill("20:10");
     const newer = { ...draft(), content: "A newer saved revision", updatedAt: "2026-09-17T10:00:00.000Z" };
     await change({ drafts: [newer] }); // The open modal is still displaying the previous snapshot.
-    await dialog.getByRole("button", { name: "I reviewed this exact draft — approve publishing" }).click();
-    await browserExpect(dialog).toContainText("Draft revision changed");
-    await browserExpect(submit).toBeDisabled();
+    await confirmation.check(); await submit.click();
+    // The review of the old text is refused: nothing is scheduled.
+    await browserExpect.poll(async () => (await calls()).filter((call: any) => call.method !== "GET").length).toBe(1);
+    expect((await calls()).filter((call: any) => call.method !== "GET")[0].url).toBe("/api/drafts/d/approve-publishing");
     await dialog.getByRole("button", { name: "Refresh scheduling readiness" }).click();
     await browserExpect(dialog.getByTestId("schedule-exact-text")).toHaveText(newer.content);
     await browserExpect(date).toHaveValue("2026-09-20"); await browserExpect(time).toHaveValue("20:10");
-    expect((await calls()).filter((call: any) => call.method !== "GET")).toHaveLength(1);
-    await dialog.getByRole("button", { name: "I reviewed this exact draft — approve publishing" }).click();
-    await browserExpect(dialog.getByRole("checkbox", { name: "LinkedIn", exact: true })).toBeChecked();
-    expect((await calls()).filter((call: any) => call.method !== "GET")[1].body).toEqual({ content: newer.content, updatedAt: newer.updatedAt });
-    await browserExpect(submit).toBeDisabled(); // Approval is not scheduling consent.
+    await browserExpect(confirmation).not.toBeChecked(); // The new text needs its own confirmation.
+    await confirmation.check(); await submit.click();
+    const writes = (await calls()).filter((call: any) => call.method !== "GET");
+    expect(writes.slice(1).map((call: any) => call.url)).toEqual(["/api/drafts/d/approve-publishing", "/api/drafts/d/schedule"]);
+    expect(writes[1].body).toEqual({ content: newer.content, updatedAt: newer.updatedAt });
   });
 
   it("can refresh a failed readiness check without leaving the scheduling context", async () => {
@@ -1008,12 +1040,11 @@ describe("UX-07 and UX-08 counts and scheduling intent (isolated browser)", () =
     expect((await calls()).filter((call: any) => call.method !== "GET").map((call: any) => ({ url: call.url, body: call.body }))).toEqual([{ url: "/api/drafts/x-version/schedule", body: { platforms: ["twitter"], publishAt: "2026-09-20T13:15:00.000Z", consent: consentForFixture(twitter) } }]);
   });
 
-  it("lets a blocked Content draft reach review fixes but never unlocks an uncertain draft", async () => {
+  it("never greys out Schedule just because review is on, and never unlocks an uncertain draft", async () => {
+    // User testing: Schedule was disabled with no tooltip until a separate approval elsewhere.
     await mount("drafts", { profile: { ...fixture().profile, requirePublishReview: true } });
-    await browserExpect(page.getByTestId("button-schedule-d")).toBeDisabled();
-    await page.getByRole("button", { name: "Resolve scheduling for LinkedIn draft" }).click();
-    await browserExpect(page.getByRole("button", { name: "I reviewed this exact draft — approve publishing" })).toBeVisible();
-    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await browserExpect(page.getByTestId("button-schedule-d")).toBeEnabled();
+    await browserExpect(page.getByRole("button", { name: "Resolve scheduling for LinkedIn draft" })).toHaveCount(0);
     await change({ schedules: [schedule(["unknown"], "unknown")] }, true);
     await browserExpect(page.getByRole("button", { name: "Resolve scheduling for LinkedIn draft" })).toHaveCount(0);
     expect((await calls()).filter((call: any) => call.method !== "GET")).toEqual([]);
@@ -1236,7 +1267,7 @@ describe("page adoption: exact draft handoffs and revision safety (authored, iso
     expect((await calls()).filter((call: any) => call.method !== "GET")).toEqual([]);
   });
 
-  it("opens only the linked Calendar draft and requires destination/text/timezone consent after approval", async () => {
+  it("opens only the linked Calendar draft and records review with the destination/text/timezone confirmation", async () => {
     const linked = { ...draft("target", "draft", "twitter"), content: "Café 🧠 — line one\n#Review https://a.test/a?b=1&c=2" };
     await mount("calendar", { drafts: [draft("first"), linked], profile: { ...fixture().profile, requirePublishReview: true } }, 375, `/dashboard/calendar?draft=${encodeURIComponent(linked.id)}`);
     const dialog = page.getByRole("dialog");
@@ -1245,7 +1276,6 @@ describe("page adoption: exact draft handoffs and revision safety (authored, iso
     await browserExpect(dialog.getByLabel("Time (Asia/Kolkata)", { exact: true })).toHaveValue("18:45");
     expect((await calls()).filter((call: any) => call.method !== "GET")).toEqual([]);
     await dialog.getByLabel("Date", { exact: true }).fill("2026-09-20");
-    await dialog.getByRole("button", { name: "I reviewed this exact draft — approve publishing" }).click();
     await browserExpect(dialog.getByRole("checkbox", { name: "Twitter/X", exact: true })).toBeChecked();
     await browserExpect(dialog.getByRole("checkbox", { name: "LinkedIn", exact: true })).not.toBeChecked();
     const submit = dialog.getByRole("button", { name: "Schedule 1 platform", exact: true });
@@ -1460,29 +1490,43 @@ describe("audited publishing UX (isolated browser)", () => {
     expect(await page.getByText(/All targets are recorded as published/).count()).toBe(0);
     expect((await calls()).filter((call: any) => call.method === "POST")).toHaveLength(1);
   });
-  it("requires explicit review before publishing and sends the exact revision", async () => {
+  it("records review of the exact revision as part of Publish, in one step", async () => {
     const reviewed = { ...draft(), updatedAt: "2026-09-17T09:00:00.000Z" };
     await mount("drafts", { drafts: [reviewed], profile: { ...fixture().profile, requirePublishReview: true } });
     await page.getByTestId("button-post-d").click();
-    await browserExpect(page.getByTestId("button-publish-now")).toBeDisabled();
-    await page.getByRole("button", { name: "I reviewed this exact draft — approve publishing" }).click();
+    // The dialog shows the exact text; Publish is the review (user testing: a separate approval first).
     await browserExpect(page.getByTestId("button-publish-now")).toBeEnabled();
+    expect(await page.getByRole("button", { name: "I reviewed this exact draft — approve publishing" }).count()).toBe(0);
+    await page.getByTestId("button-publish-now").click();
+    await browserExpect.poll(async () => (await calls()).filter((call: any) => call.method === "POST").length).toBe(2);
     const writes = (await calls()).filter((call: any) => call.method === "POST");
-    expect(writes).toHaveLength(1); expect(writes[0]).toMatchObject({ url: "/api/drafts/d/approve-publishing", body: { content: reviewed.content, updatedAt: reviewed.updatedAt } });
+    expect(writes[0]).toMatchObject({ url: "/api/drafts/d/approve-publishing", body: { content: reviewed.content, updatedAt: reviewed.updatedAt } });
+    expect(writes[1].url).toBe("/api/drafts/d/publish-now");
   });
-  it("records a manual reconciliation without dispatching a retry", async () => {
+
+  it("publishes nothing when the reviewed revision is stale", async () => {
+    const reviewed = { ...draft(), updatedAt: "2026-09-17T09:00:00.000Z" };
+    await mount("drafts", { drafts: [reviewed], approvalError: true, profile: { ...fixture().profile, requirePublishReview: true } });
+    await page.getByTestId("button-post-d").click();
+    await page.getByTestId("button-publish-now").click();
+    await browserExpect.poll(() => page.evaluate(() => (window as any).__toasts.at(-1)?.title)).toBe("Not published");
+    expect((await calls()).filter((call: any) => call.method === "POST").map((call: any) => call.url)).toEqual(["/api/drafts/d/approve-publishing"]);
+  });
+  it("lets the author confirm an unconfirmed post is on LinkedIn without sending it again (no operator form)", async () => {
     const pending = schedule(["unknown"], "unknown");
     Object.assign(pending.targets[0], { revision: 3, executionMode: "live" });
     await mount("drafts", { drafts: [draft("d", "unknown")], schedules: [pending] });
     await page.getByTestId("tab-attention").click();
-    await page.getByRole("button", { name: "Record manual reconciliation" }).click();
-    await page.getByRole("combobox", { name: /^Decision/ }).selectOption("delivered", { timeout: 1500 });
-    await page.getByLabel("Evidence note (no credentials)").fill("Inspected the matching provider post manually");
-    await browserExpect(page.getByRole("button", { name: "Save manual decision — do not publish" })).toBeDisabled();
-    await page.getByLabel("Provider post ID or receipt reference").fill("provider-post-123");
-    await page.getByRole("button", { name: "Save manual decision — do not publish" }).click();
+    // User testing: "Record manual reconciliation", receipts and worker checkboxes were shown to authors.
+    expect(await page.getByRole("button", { name: "Record manual reconciliation" }).count()).toBe(0);
+    await browserExpect(page.getByText("Is this post on LinkedIn?").first()).toBeVisible();
+    await page.getByTestId("button-delivered-t0").first().click();
+    await page.getByLabel("Link to the post (optional)").first().fill("https://www.linkedin.com/feed/update/urn:li:share:1");
+    await page.getByRole("button", { name: "Mark as posted" }).first().click();
+    await browserExpect.poll(async () => (await calls()).filter((call: any) => call.method === "POST").length).toBe(1);
     const writes = (await calls()).filter((call: any) => call.method === "POST");
-    expect(writes).toHaveLength(1); expect(writes[0]).toMatchObject({ url: "/api/drafts/d/schedule/targets/t0/reconcile", body: { expectedRevision: 3, decision: "delivered", receipt: "provider-post-123" } });
+    expect(writes[0]).toMatchObject({ url: "/api/drafts/d/schedule/targets/t0/reconcile",
+      body: { expectedRevision: 3, decision: "delivered", receipt: "https://www.linkedin.com/feed/update/urn:li:share:1", workerStopped: true } });
   });
   it("renders draft query failures with retry, not an empty list", async () => {
     await mount("drafts", { draftsError: true });
@@ -1499,16 +1543,17 @@ describe("audited publishing UX (isolated browser)", () => {
     await browserExpect(page.getByTestId("card-draft-d")).toContainText("Published Sep 17, 2026 at 03:30 PM (Asia/Kolkata)");
     await browserExpect(page.getByAltText("Receipt image")).toHaveCount(1);
     expect((await calls()).some((call: any) => call.url.includes("publish-logs"))).toBe(false);
-    await page.getByRole("button", { name: "Show publishing receipts" }).click();
-    await browserExpect(page.getByText("Loading publishing receipts…")).toBeVisible();
+    await page.getByRole("button", { name: "Show delivery history" }).click();
+    await browserExpect(page.getByText("Loading delivery history…")).toBeVisible();
     await page.evaluate(() => (window as any).__pending.shift()());
     await browserExpect(page.getByText(/No publish log is available/)).toBeVisible();
     await change({ deferLogs: false, logError: true }, true);
-    await browserExpect(page.getByRole("alert")).toContainText("receipts could not be loaded");
+    await browserExpect(page.getByRole("alert")).toContainText("Delivery history couldn't be loaded");
     await change({ logError: false, logs: [{ id: "log", platform: "twitter", status: "published", executionMode: "live", receiptKind: "provider_id", attempt: 2, maxAttempts: 3, publishedPostId: "provider-42", startedAt: "2026-09-17T10:00:00Z" }] });
-    await page.getByRole("button", { name: "Retry receipts" }).click();
-    await browserExpect(page.getByText("Provider post ID: provider-42")).toBeVisible();
-    await browserExpect(page.getByText(/Twitter\/X · published · attempt 2\/3/)).toBeVisible();
+    await page.getByRole("button", { name: "Try again" }).click();
+    // Plain words (user testing: "Provider post ID", raw states and "Mode: live").
+    await browserExpect(page.getByText("Confirmed by the platform (post provider-42).")).toBeVisible();
+    await browserExpect(page.getByText(/Twitter\/X · Posted · try 2 of 3/)).toBeVisible();
   });
   it("disables published edit and only copies safe fields after explicit confirmation", async () => {
     const original = { ...draft("d", "published"), status: "published", publishedAt: "2026-09-17T10:00:00Z", scheduledAt: "2026-09-17T09:00:00Z" };
@@ -1616,7 +1661,7 @@ describe("audited publishing UX (isolated browser)", () => {
     await browserExpect(page.getByRole("button", { name: "Retry twitter", exact: true })).toBeEnabled();
     expect(await page.getByRole("button", { name: "Retry linkedin", exact: true }).count()).toBe(0);
     await page.getByTestId("button-preview-u").click();
-    await browserExpect(page.getByTestId("card-draft-u")).toContainText("delivery could have succeeded");
+    await browserExpect(page.getByTestId("card-draft-u")).toContainText("Needs checking");
     await page.getByTestId("button-preview-d").click();
     await page.getByRole("button", { name: "Retry twitter", exact: true }).click();
     expect((await calls()).filter((call: any) => call.method === "POST").map((call: any) => call.url)).toEqual(["/api/drafts/d/schedule/targets/t1/retry"]);
@@ -1625,7 +1670,7 @@ describe("audited publishing UX (isolated browser)", () => {
     await mount("drafts", { drafts: [draft("d", "scheduled")], schedules: [schedule(["scheduled", "scheduled"])] });
     await openPublish(true);
     await page.getByTestId("button-publish-now").dblclick();
-    await browserExpect(page.getByRole("dialog")).toContainText("Twitter/X: queued");
+    await browserExpect(page.getByRole("dialog")).toContainText("Twitter/X: Sending soon");
     expect(await page.getByText(/All targets are recorded as published/).count()).toBe(0);
     expect((await calls()).filter((call: any) => call.method === "POST")).toHaveLength(1);
     await change({ schedules: [schedule(["published", "published"], "published")] });
@@ -1653,7 +1698,7 @@ describe("audited publishing UX (isolated browser)", () => {
     if (action === "retry") next.targets[1].id = "replacement";
     await change({ recoverySchedules: [next] });
     await dialog.getByRole("button", { name: `${action === "retry" ? "Retry" : "Cancel"} twitter`, exact: true }).dblclick();
-    await browserExpect(dialog).toContainText(`Twitter/X: ${action === "retry" ? "queued" : "cancelled"}`);
+    await browserExpect(dialog).toContainText(`Twitter/X: ${action === "retry" ? "Sending soon" : "Cancelled"}`);
     expect(await dialog.getByRole("button", { name: "Retry twitter", exact: true }).count()).toBe(0);
     expect(await dialog.getByRole("button", { name: "Retry linkedin", exact: true }).count()).toBe(0);
     expect(await dialog.getByRole("button", { name: "Cancel linkedin", exact: true }).count()).toBe(0);
@@ -1676,11 +1721,11 @@ describe("audited publishing UX (isolated browser)", () => {
     await mount("drafts", { postSchedules: [schedule(["published", "failed"], "failed")] });
     await openPublish(); await page.getByTestId("button-publish-now").click();
     const dialog = page.getByRole("dialog");
-    await browserExpect(dialog).toContainText("Twitter/X: failed");
+    await browserExpect(dialog).toContainText("Twitter/X: Not posted");
     await change({ recoveryError, recoverySchedules: [schedule(["published", "unknown"], "unknown")] });
     await dialog.getByRole("button", { name: "Retry twitter", exact: true }).click();
-    await browserExpect(dialog).toContainText("Twitter/X: unknown");
-    await browserExpect(dialog).toContainText("Automatic retry is blocked");
+    await browserExpect(dialog).toContainText("Twitter/X: Needs checking");
+    await browserExpect(dialog).toContainText("Is this post on Twitter/X?");
     expect(await dialog.getByRole("button", { name: /^Retry / }).count()).toBe(0);
     expect((await calls()).filter((call: any) => call.method === "POST")).toHaveLength(2);
   });
@@ -1806,7 +1851,9 @@ describe("audited publishing UX (isolated browser)", () => {
     for (const name of ["Twitter/X", "Bluesky", "Mastodon"]) await page.getByRole("checkbox", { name, exact: true }).check();
     await browserExpect(page.getByRole("checkbox", { name: "Dev.to", exact: true })).toBeDisabled();
     await browserExpect(page.getByRole("checkbox", { name: /Substack/ })).toHaveCount(0);
-    await browserExpect(page.getByRole("dialog").locator("details")).toContainText("Substack");
+    // Unusable platforms aren't listed at all (user testing: a scrolling list of 23); one line points to Integrations.
+    await browserExpect(page.getByRole("dialog")).not.toContainText("Substack");
+    await browserExpect(page.getByRole("dialog").getByTestId("text-more-platforms")).toContainText("Connect more");
     await page.getByLabel("Date", { exact: true }).fill("2026-09-20");
     await page.getByRole("checkbox", { name: "I confirm this exact text, destinations and timezone." }).check();
     await page.getByRole("button", { name: "Schedule 4 platforms", exact: true }).click();

@@ -2,10 +2,21 @@ import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { PublishingReconciliation } from "./publishing-reconciliation";
+import { DeliveryCheck, needsDeliveryCheck } from "./delivery-check";
 import { PLATFORMS } from "@/lib/platforms";
 import { invalidatePublishingQueries, recheckPublishingRecovery, type PublishingSchedule, type ScheduleTarget } from "@/lib/publishing";
+import { queryClient } from "@/lib/queryClient";
+
+/** Plain status words; raw states like "unknown" or "accepted_unverified" confused testers. */
+const STATUS_LABELS: Record<string, string> = {
+  scheduled: "Scheduled", queued: "Sending soon", publishing: "Sending", published: "Posted", failed: "Not posted", cancelled: "Cancelled",
+  simulated: "Demo only", manual_published: "Posted (you confirmed)", unknown: "Needs checking", accepted_unverified: "Needs checking",
+};
 
 export function ScheduleTargetActions({ item }: Readonly<{ item: PublishingSchedule }>) {
+  // The evidence form is an operator tool; authors get two plain choices (DeliveryCheck).
+  // /api/me is loaded by the app's sign-in gate before any page renders.
+  const staff = Boolean(queryClient.getQueryData<{ platformRole?: string | null }>(["/api/me"])?.platformRole);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const [error, setError] = useState("");
@@ -35,23 +46,22 @@ export function ScheduleTargetActions({ item }: Readonly<{ item: PublishingSched
     }
   };
   return <div className="mt-2 space-y-2" aria-live="polite">
-    {!item.targets?.length && <p className="text-xs text-muted-foreground">Target status unavailable. Check the provider before retrying; delivery could have succeeded.</p>}
+    {!item.targets?.length && <p className="text-xs text-muted-foreground">Status isn't available right now. Refresh before trying again, in case the post already went out.</p>}
     {(item.targets ?? []).map((target) => {
       const label = PLATFORMS.find((platform) => platform.value === target.platform)?.label ?? target.platform;
-      const uncertain = !["scheduled", "queued", "publishing", "published", "failed", "cancelled", "simulated", "manual_published"].includes(target.status);
       return <div key={target.id} className="space-y-1">
-        <Badge variant={target.status === "failed" ? "destructive" : "outline"} className="max-w-full whitespace-normal break-words">{label}: {target.status || "unknown"}</Badge>
+        <Badge variant={target.status === "failed" ? "destructive" : "outline"} className="max-w-full whitespace-normal break-words">{label}: {STATUS_LABELS[target.status] ?? "Needs checking"}</Badge>
         {target.lastError && <p className="break-words text-xs text-destructive">{label}: {target.lastError}</p>}
         <div className="flex flex-wrap gap-1">
           {target.status === "failed" && <Button size="sm" variant="outline" disabled={busy || !!error} onClick={() => act(target, true)} aria-label={`Retry ${target.platform}`}>Retry {label}</Button>}
           {["scheduled", "queued", "failed"].includes(target.status) && <Button size="sm" variant="ghost" disabled={busy || !!error} onClick={() => act(target, false)} aria-label={`Cancel ${target.platform}`}>Cancel {label}</Button>}
         </div>
-        {uncertain && <p className="text-xs text-muted-foreground">Check the provider before retrying; delivery could have succeeded. Automatic retry is blocked.</p>}
-        {target.status === "publishing" && <p className="text-xs text-muted-foreground">Delivery is in flight. Cancellation is no longer safe.</p>}
-        {target.status === "simulated" && <p className="text-xs">{target.executionMode}: simulation only. No external post.</p>}
-        {target.status === "manual_published" && <p className="text-xs">Manual delivery claim; not provider-verified and excluded from live published counts.</p>}
-        {target.status === "accepted_unverified" && <p className="text-xs">Accepted by provider; delivery receipt unavailable.</p>}
-        <PublishingReconciliation draftId={item.draftId} target={target} />
+        {target.status === "publishing" && <p className="text-xs text-muted-foreground">Sending now, so it can't be cancelled.</p>}
+        {target.status === "simulated" && <p className="text-xs">Demo only: nothing was sent to {label}.</p>}
+        {target.status === "manual_published" && <p className="text-xs">You confirmed this is on {label}.</p>}
+        {["unknown", "accepted_unverified"].includes(target.status) && !needsDeliveryCheck(target) && <p className="text-xs text-muted-foreground">Not sent again automatically, so it can't be posted twice. Refresh to check it.</p>}
+        <DeliveryCheck draftId={item.draftId} target={target} />
+        {staff && <PublishingReconciliation draftId={item.draftId} target={target} />}
       </div>;
     })}
     {error && <div role="alert" className="text-xs text-destructive">{error}<Button variant="outline" size="sm" disabled={busy} onClick={async () => {

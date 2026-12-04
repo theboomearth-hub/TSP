@@ -91,6 +91,7 @@ beforeEach(async () => {
     if (url.pathname === "/api/profile") { if (method === "PATCH") profile = { ...profile, ...body }; return reply(profile); }
     if (url.pathname === "/api/email-preferences") { if (method === "PATCH") emailPreferences = { ...emailPreferences, ...body }; return reply(emailPreferences); }
     if (url.pathname === "/api/sources/publications" && method === "GET") return reply(publicationStatuses);
+    if (url.pathname === "/api/editorial/voice" && method === "GET") return reply({ enabled: false, revision: 0, samples: [] });
     if (["/api/profile/social-links", "/api/inbox", "/api/sources", "/api/sources/suggestions"].includes(url.pathname)) return reply([]);
     if (url.pathname === "/api/integrations") return reply([{ key: "bluesky", label: "Bluesky", enabled: false }]);
     if (url.pathname === "/api/analytics/summary") return reply({ connected: { linkedin: Boolean(connected.linkedin), twitter: Boolean(connected.twitter) }, linkedin: null, twitter: null, lastSync: null });
@@ -525,7 +526,9 @@ describe("Settings consolidation and trust", () => {
       await browserExpect(feedback.getByRole("listitem").filter({ hasText: `— ${label}` })).toHaveCount(1);
     }
     await browserExpect(feedback).toContainText("Saved failed detail");
-    await browserExpect(feedback).toContainText("2026-09-19T12:00:00Z");
+    // A readable local time, never a raw ISO timestamp (user testing).
+    await browserExpect(feedback.locator('time[datetime="2026-09-19T12:00:00Z"]')).toHaveText(/19 Sept?|Sep 19/);
+    await browserExpect(feedback).not.toContainText("2026-09-19T12:00:00Z");
     await browserExpect(feedback.getByRole("link")).toHaveCount(0);
     failures.add("GET /api/sources/publications");
     await feedback.getByRole("button", { name: "Refresh publication status", exact: true }).click();
@@ -537,6 +540,36 @@ describe("Settings consolidation and trust", () => {
     await browserExpect(feedback).toContainText("Recovered — Connected");
     expect(requests.every(request => request.method === "GET")).toBe(true);
     expect(requests.filter(request => request.url === "/api/sources/publications").length).toBeGreaterThanOrEqual(3);
+    expect(await reloadBlocked()).toBe(false);
+  });
+
+  it("links from Voice & focus to writing samples, focuses the heading and only reads", async () => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await open("content");
+    const samples = page.getByRole("region", { name: "Writing samples", exact: true });
+    await browserExpect(samples.getByRole("button", { name: "Show my writing samples", exact: true })).toBeAttached();
+    expect(requests.some(request => request.url === "/api/editorial/voice")).toBe(false);
+    const windowScroll = await page.evaluate(() => scrollY);
+    await page.getByRole("button", { name: "Add writing samples so drafts sound like you", exact: true }).click();
+    const heading = samples.getByRole("heading", { name: "Writing samples", exact: true });
+    await browserExpect(heading).toBeFocused();
+    await browserExpect(heading).toBeInViewport();
+    // Only the page's own scroller moves; the app is not shifted up leaving blank space below (TS-A5).
+    expect(await page.evaluate(() => scrollY)).toBe(windowScroll);
+    expect(await page.getByRole("main").evaluate(main => main.getBoundingClientRect().bottom >= innerHeight)).toBe(true);
+    // Not hidden behind the sticky Save Content Preferences bar.
+    expect(await heading.evaluate(element => {
+      const { left, top, width, height } = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+    })).toBe(true);
+    await browserExpect(samples.getByText("Off", { exact: true })).toBeVisible();
+    await browserExpect(samples.getByRole("switch", { name: "Use my samples in new drafts", exact: true })).not.toBeChecked();
+    await browserExpect(samples.getByRole("textbox", { name: "New writing sample", exact: true })).toBeVisible();
+    // Once open, the section is brought up to the top half of the screen.
+    await browserExpect.poll(() => heading.evaluate(element => element.getBoundingClientRect().top < innerHeight / 2)).toBe(true);
+    await browserExpect(heading).toBeFocused();
+    expect(requests.filter(request => request.url === "/api/editorial/voice").map(request => request.method)).toEqual(["GET"]);
+    expect(requests.every(request => request.method === "GET")).toBe(true);
     expect(await reloadBlocked()).toBe(false);
   });
 
@@ -696,7 +729,7 @@ describe("Settings consolidation and trust", () => {
     await browserExpect(page.getByTestId("button-save-plugins")).toBeDisabled();
   });
 
-  it("has reversible dirty state, valid default selection, and rejects zero platforms/invalid timezone", async () => {
+  it("has reversible dirty state, valid default selection, and rejects zero platforms; time zones come from a list", async () => {
     await open("publishing");
     const save = page.getByTestId("button-save-plugins");
     await browserExpect(save).toBeDisabled();
@@ -709,13 +742,19 @@ describe("Settings consolidation and trust", () => {
     await page.getByTestId("switch-plugin-twitter").uncheck();
     await browserExpect(save).toBeDisabled();
     await page.getByTestId("switch-plugin-twitter").check();
-    await page.getByLabel("Timezone", { exact: true }).fill("invalid-zone");
-    await browserExpect(save).toBeDisabled();
-    await page.getByLabel("Timezone", { exact: true }).fill("UTC");
+    // A searchable list of real zones replaced the free-text IANA box (user testing).
+    await page.getByRole("combobox", { name: /^Timezone/ }).click();
+    const search = page.getByPlaceholder("Search, e.g. Kolkata or London");
+    await search.fill("invalid-zone");
+    await browserExpect(page.getByText("No matching time zone", { exact: true })).toBeVisible();
+    await search.fill("Kolkata");
+    await page.getByRole("option", { name: "Asia/Kolkata", exact: true }).click();
+    await browserExpect(page.getByText(/show in .*Asia\/Kolkata/)).toBeVisible();
     await save.click();
     await browserExpect(save).toBeDisabled();
     expect(profile.enabledPlatforms).toEqual(["twitter"]);
     expect(profile.defaultPlatform).toBe("twitter");
+    expect(profile.timezone).toBe("Asia/Kolkata");
   }, 15000);
 
   it("keeps notification edits on failed save and refetch, then persists", async () => {
@@ -745,7 +784,9 @@ describe("Settings consolidation and trust", () => {
     await open("notifications");
     await page.getByRole("switch", { name: /Marketing/ }).uncheck();
     await page.getByLabel("Daily digest time", { exact: true }).fill("10:15");
-    await page.getByLabel("Digest timezone (IANA name)", { exact: true }).fill("Asia/Kolkata");
+    await page.getByRole("combobox", { name: /^Digest timezone/ }).click();
+    await page.getByPlaceholder("Search, e.g. Kolkata or London").fill("Kolkata");
+    await page.getByRole("option", { name: "Asia/Kolkata", exact: true }).click();
     await page.getByTestId("button-save-notifications").click();
     await browserExpect(page.getByTestId("button-save-notifications")).toBeDisabled();
     expect(emailPreferences).toMatchObject({ marketing: false, dailyDigest: true, publishing: true, digestTimezone: "Asia/Kolkata", digestTime: "10:15" });

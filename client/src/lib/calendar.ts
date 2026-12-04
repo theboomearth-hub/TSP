@@ -1,3 +1,4 @@
+import { displayTimeZone } from "@/lib/time-zones";
 export const CALENDAR_TIMEZONES = [
   "UTC",
   "America/Los_Angeles",
@@ -65,8 +66,10 @@ export function scheduleTimeValidation(date: string, time: string, timeZone: str
   }
 }
 
-export function publishingDefaults(profile?: { timezone?: string | null; preferredPublishTime?: string | null } | null) {
-  const requested = profile?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+export function publishingDefaults(profile?: { timezone?: string | null; timezoneChosen?: boolean | null; preferredPublishTime?: string | null } | null) {
+  // An untouched "UTC" default is not a choice: show the browser's zone until the person picks one
+  // (user testing: an India-based user saw every time in UTC). Nothing is written by viewing.
+  const requested = displayTimeZone(profile) || "UTC";
   let timeZone = requested;
   try { new Intl.DateTimeFormat(undefined, { timeZone }).format(); } catch { timeZone = "UTC"; }
   const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(profile?.preferredPublishTime ?? "") ? profile!.preferredPublishTime! : "09:00";

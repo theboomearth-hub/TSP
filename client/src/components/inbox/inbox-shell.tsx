@@ -28,7 +28,9 @@ import { inboxStatusQuery, LINKEDIN_STATUS_KEY, linkedInPostingState, type Linke
 import { postCounts } from "@/lib/post-folders";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
-import { inboxHref, parseInboxLocation, topicLabels, type InboxFolder } from "@shared/inbox-view";
+import { inboxHref, parseInboxLocation, topicLabels, withoutLessAbout, type InboxFolder } from "@shared/inbox-view";
+import { FEED_PREFERENCES_KEY } from "@/lib/inbox-feedback";
+import type { FeedPreferencesView } from "@shared/schema";
 import type { UserNote, UserProfile } from "@shared/schema";
 
 type Connector = "plan" | "watchlist" | "settings" | "notes" | "linkedin" | "sources" | "more";
@@ -62,6 +64,8 @@ function ShellFrame({ children, panel, setPanel }: Readonly<{ children: ReactNod
   composeRef.current = composer.openBlank;
   const openCompose = () => composeRef.current();
   useEffect(() => { setNavOpen(false); }, [location, search]);
+  // A side panel belongs to the page it was opened on (user testing: Quick settings stayed open over Settings).
+  useEffect(() => { setPanel(null); }, [location]);
 
   // Capture phase: the Inbox owns "?" (Gmail's shortcut list) ahead of Help's bubbling listener.
   useEffect(() => {
@@ -79,7 +83,7 @@ function ShellFrame({ children, panel, setPanel }: Readonly<{ children: ReactNod
 
   return (
     <InboxShellContext.Provider value={context}>
-      <div className="flex h-full min-h-0 w-full flex-col bg-background text-foreground" data-clarity-mask="True">
+      <div className="flex h-full min-h-0 w-full flex-col overflow-clip bg-background text-foreground" data-clarity-mask="True">
         <header className="flex h-16 shrink-0 items-center gap-2 px-2 sm:px-3" aria-label="Workspace">
           <Button variant="ghost" size="icon" className="shrink-0 lg:hidden" aria-label="Open folders" onClick={() => setNavOpen(true)}><Menu className="h-5 w-5" aria-hidden="true" /></Button>
           <Button variant="ghost" size="icon" className="hidden shrink-0 lg:inline-flex" aria-label={navCollapsed ? "Expand folders" : "Collapse folders"} aria-pressed={navCollapsed} onClick={() => setNavCollapsed(value => !value)}><Menu className="h-5 w-5" aria-hidden="true" /></Button>
@@ -99,13 +103,16 @@ function ShellFrame({ children, panel, setPanel }: Readonly<{ children: ReactNod
           <div className={cn("hidden shrink-0 overflow-y-auto lg:block", navCollapsed ? "w-[4.5rem]" : "w-60")}>
             <InboxNav collapsed={navCollapsed} location={location} search={search} signedIn={signedIn} onCompose={openCompose} onWriteAbout={topic => composer.openTopic(topic)} />
           </div>
-          <div className="min-h-0 min-w-0 flex-1 overflow-hidden border-t bg-card lg:mb-2 lg:rounded-md lg:border" id="workspace-content">{children}</div>
+          <div className="min-h-0 min-w-0 flex-1 overflow-clip border-t bg-card lg:mb-2 lg:rounded-md lg:border" id="workspace-content">{children}</div>
           {panel && <ConnectorPanel panel={panel} onClose={() => setPanel(null)} />}
           <ConnectorRail panel={panel} onToggle={next => setPanel(current => current === next ? null : next)} />
         </div>
-        <Button onClick={openCompose} className="fixed bottom-5 right-5 z-20 h-14 gap-2 px-5 shadow-lg lg:hidden" aria-label="Compose a LinkedIn post" data-testid="button-inbox-compose-mobile">
-          <Pencil className="h-5 w-5" aria-hidden="true" />Compose
-        </Button>
+        {/* User testing: this button covered toggles, links and post text on almost every screen.
+            It now stays out of the way of compose windows, side panels, Settings and open dialogs. */}
+        {!composer.floating && !panel && !location.startsWith("/dashboard/settings") &&
+          <Button onClick={openCompose} className="fixed bottom-5 right-5 z-20 h-14 w-14 rounded-full p-0 shadow-lg lg:hidden [body[data-scroll-locked]_&]:hidden" aria-label="Compose a LinkedIn post" title="Compose a LinkedIn post" data-testid="button-inbox-compose-mobile">
+            <Pencil className="h-5 w-5" aria-hidden="true" />
+          </Button>}
       </div>
       <Sheet open={navOpen} onOpenChange={setNavOpen}>
         <SheetContent side="left" className="w-72 overflow-y-auto p-0">
@@ -134,10 +141,12 @@ function InboxNav({ collapsed, location, search, signedIn, onCompose, onWriteAbo
   const postCount = postCounts(posts);
   const unread = (active.data ?? []).filter(item => item.status === "active" && !item.readAt).length;
   const current = isInboxPath(location) ? parseInboxLocation(search) : null;
-  const labels = topicLabels(profile.data?.keywords);
+  const learned = useQuery<FeedPreferencesView>({ queryKey: FEED_PREFERENCES_KEY, enabled: signedIn, staleTime: 60_000 });
+  const labels = withoutLessAbout(topicLabels(profile.data?.keywords), learned.data?.keywordAdjustments);
   const at = (folder: InboxFolder) => current?.folder === folder && !current.news;
-  const folders: Array<{ label: string; href: string; icon: typeof Inbox; count?: number; strong?: boolean; active: boolean }> = [
-    { label: "For you", href: inboxHref(), icon: Inbox, count: unread, strong: unread > 0, active: at("inbox") && !current?.label },
+  const folders: Array<{ label: string; href: string; icon: typeof Inbox; count?: number; countLabel?: string; strong?: boolean; active: boolean }> = [
+    // The side menu counts unread stories; the list header counts all of them (user testing: 188 vs 192).
+    { label: "For you", href: inboxHref(), icon: Inbox, count: unread, countLabel: `${unread} unread`, strong: unread > 0, active: at("inbox") && !current?.label },
     { label: "Ideas", href: inboxHref({ folder: "ideas" }), icon: Lightbulb, active: at("ideas") && !current?.news },
     { label: "Shortlist", href: inboxHref({ folder: "shortlist" }), icon: Star, count: saved.data?.length, active: at("shortlist") },
     { label: "Snoozed", href: inboxHref({ folder: "snoozed" }), icon: Clock, active: at("snoozed") },
@@ -162,7 +171,7 @@ function InboxNav({ collapsed, location, search, signedIn, onCompose, onWriteAbo
           <Link href={folder.href} className={cn(item, collapsed ? "justify-center rounded-md px-0" : "rounded-r-md pl-6", folder.active && "bg-primary/10 font-semibold text-primary")}
             aria-current={folder.active ? "page" : undefined} aria-label={collapsed ? folder.label : undefined} data-testid={`nav-folder-${folder.label.toLowerCase().replace(/\s+/g, "-")}`}>
             <folder.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-            {!collapsed && <><span className={cn("flex-1 truncate", folder.strong && "font-semibold")}>{folder.label}</span>{!!folder.count && <span className="text-xs font-semibold tabular-nums">{folder.count}</span>}</>}
+            {!collapsed && <><span className={cn("flex-1 truncate", folder.strong && "font-semibold")}>{folder.label}</span>{!!folder.count && <span className="text-xs font-semibold tabular-nums" title={folder.countLabel ?? `${folder.count} posts`} aria-label={folder.countLabel ?? `${folder.count} posts`}>{folder.count}</span>}</>}
           </Link>
         </li>)}
       </ul>
@@ -195,6 +204,16 @@ function InboxNav({ collapsed, location, search, signedIn, onCompose, onWriteAbo
 function PostingStatusChip({ signedIn, onOpen }: Readonly<{ signedIn: boolean; onOpen: () => void }>) {
   const status = useQuery<LinkedInConnectionStatus>({ queryKey: LINKEDIN_STATUS_KEY, enabled: signedIn, staleTime: 30_000 });
   const state = linkedInPostingState(status.data);
+  const { rows: posts } = usePostRows(signedIn);
+  const outbox = postCounts(posts).outbox;
+  const [, navigate] = useLocation();
+  // User testing: a post stuck for 11 days while this chip stayed green. Outbox wins over "ready".
+  if (outbox > 0) return (
+    <button type="button" onClick={() => navigate(inboxHref({ folder: "outbox" }))} className="hidden h-9 items-center gap-2 rounded-md border border-warning/50 bg-warning-subtle px-3 text-xs font-semibold hover:bg-muted md:inline-flex" data-testid="button-linkedin-status">
+      <span className="h-2 w-2 rounded-full bg-warning" aria-hidden="true" />
+      {outbox === 1 ? "1 post needs a look" : `${outbox} posts need a look`}
+    </button>
+  );
   const label = { ready: "Posting to LinkedIn", attention: "Reconnect LinkedIn", disconnected: "Connect LinkedIn", unknown: "LinkedIn status" }[state];
   return (
     <button type="button" onClick={onOpen} className="hidden h-9 items-center gap-2 rounded-md border bg-card px-3 text-xs font-semibold hover:bg-muted md:inline-flex" data-testid="button-linkedin-status">
@@ -250,9 +269,10 @@ function ConnectorPanel({ panel, onClose }: Readonly<{ panel: Connector; onClose
   const [, navigate] = useLocation();
   const status = useQuery<LinkedInConnectionStatus>({ queryKey: LINKEDIN_STATUS_KEY, enabled: signedIn && panel === "linkedin", staleTime: 30_000 });
   const state = linkedInPostingState(status.data);
+  const outbox = postCounts(usePostRows(signedIn && panel === "linkedin").rows).outbox;
   const title = { plan: "Plan", watchlist: "Watchlist alerts", settings: "Quick settings", linkedin: "LinkedIn connection", notes: "Notes", sources: "Sources you follow", more: "More connectors" }[panel];
   return (
-    <aside aria-label={title} className="mb-2 ml-2 flex w-80 shrink-0 flex-col overflow-hidden rounded-md border bg-card" data-testid={`panel-connector-${panel}`}>
+    <aside aria-label={title} className="mb-2 ml-2 flex w-80 shrink-0 flex-col overflow-hidden rounded-md border bg-card max-xl:fixed max-xl:bottom-2 max-xl:right-14 max-xl:top-16 max-xl:z-30 max-xl:shadow-xl" data-testid={`panel-connector-${panel}`}>
       <div className="flex h-12 shrink-0 items-center justify-between border-b pl-4 pr-1">
         <h2 className="text-sm font-semibold">{title}</h2>
         <Button variant="ghost" size="icon" aria-label={`Close ${title}`} onClick={onClose}><X className="h-4 w-4" aria-hidden="true" /></Button>
@@ -260,6 +280,8 @@ function ConnectorPanel({ panel, onClose }: Readonly<{ panel: Connector; onClose
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 text-sm">
         {panel === "linkedin" && <>
           <p className="font-semibold">{{ ready: "Posting is enabled.", attention: "Posting needs attention.", disconnected: "Posting is not connected.", unknown: "Checking your connection…" }[state]}</p>
+          {outbox > 0 && <p className="rounded-md border border-warning/40 bg-warning-subtle px-3 py-2">
+            {outbox === 1 ? "1 post" : `${outbox} posts`} in Outbox {outbox === 1 ? "needs" : "need"} a look. <Link href={inboxHref({ folder: "outbox" })} className="font-semibold text-primary hover:underline">Open Outbox</Link></p>}
           <p className="text-muted-foreground">{state === "ready"
             ? "Posts you publish from TheSocialPundit go to your connected LinkedIn profile. Nothing posts without your action."
             : status.data?.assessment?.reason || "Connect LinkedIn to post from TheSocialPundit. You can still read, save and write drafts without it."}</p>

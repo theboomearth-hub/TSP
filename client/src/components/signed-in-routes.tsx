@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, type ReactNode } from "react";
+import { signedInTitle } from "@/lib/page-title";
 import { Switch, Route, useLocation, useSearch } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { SidebarProvider } from "@/components/ui/sidebar";
@@ -50,6 +51,9 @@ const AdminMomentsPage = lazy(() => import("@/pages/admin/moments"));
 
 function AuthenticatedLayout({ children, inbox }: { children: ReactNode; inbox: boolean }) {
   const { user } = useAuth();
+  const [titlePath] = useLocation();
+  const titleSearch = useSearch();
+  useEffect(() => { document.title = signedInTitle(titlePath, titleSearch); }, [titlePath, titleSearch]);
   // /api/me.id is a user ID. The resolved tenant comes from /api/profile.
   const { data: profile } = useQuery<UserProfile>({ queryKey: ["/api/profile"], enabled: !!user || devAuthEnabled });
   const tourUserId = user?.id ?? profile?.userId;
@@ -73,7 +77,8 @@ function AuthenticatedLayout({ children, inbox }: { children: ReactNode; inbox: 
         <AppSidebar />
         <div className="flex flex-col flex-1 min-w-0">
           <DashboardNavbar />
-          <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
+          {/* clip, not hidden: focus/scrollIntoView can scroll an overflow:hidden box and leave the screen half blank (user testing H9, TS-A5). */}
+          <div className="min-h-0 flex-1 overflow-clip">{children}</div>
           <AppFooter />
         </div>
       </div>

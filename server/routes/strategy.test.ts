@@ -7,7 +7,7 @@ const { storage, repository, pass, scope, permissions, ConflictError, LimitError
   class LimitError extends Error { constructor() { super("You can keep up to 20 saved ideas. Unsave one first."); } }
   class CheckinError extends Error { constructor(readonly current: unknown) { super("You already checked in this week, maybe in another tab. Here are your answers."); } }
   return {
-    storage: { getUserProfile: vi.fn(), getInboxDiscoveryWindow: vi.fn(), getInboxItems: vi.fn() },
+    storage: { getUserProfile: vi.fn(), getInboxDiscoveryWindow: vi.fn(), getInboxItems: vi.fn(), withoutStoryCopies: vi.fn(async (_scope: unknown, rows: unknown[]) => rows) },
     repository: {
       getStrategy: vi.fn(), saveStrategy: vi.fn(), getCheckin: vi.fn(), recentCheckins: vi.fn(), saveCheckin: vi.fn(),
       loadIdeaStates: vi.fn(), setIdeaState: vi.fn(), publishedPosts: vi.fn(), scheduledPosts: vi.fn(),
@@ -20,6 +20,8 @@ const { storage, repository, pass, scope, permissions, ConflictError, LimitError
 });
 
 vi.mock("../storage", () => ({ storage }));
+const feedback = vi.hoisted(() => ({ load: vi.fn() }));
+vi.mock("../repositories/inboxFeedback", () => ({ inboxFeedbackRepository: feedback }));
 vi.mock("../repositories/strategy", () => ({ strategyRepository: repository, StrategyConflictError: ConflictError, SavedIdeaLimitError: LimitError, CheckinConflictError: CheckinError }));
 vi.mock("../middlewares/requireDbUser", () => ({ requireDbUser: pass, authedOf: () => ({ tenant: scope, dbUser: { id: scope.userId } }) }));
 vi.mock("../middlewares/requirePermission", () => ({ requirePermission: (permission: string) => { permissions.push(permission); return pass; } }));
@@ -71,6 +73,7 @@ beforeEach(() => {
   repository.publishedPosts.mockResolvedValue([]);
   repository.scheduledPosts.mockResolvedValue([]);
   repository.loadIdeaStates.mockResolvedValue([]);
+  feedback.load.mockResolvedValue({ mutedSources: [], keywordAdjustments: {} });
 });
 afterEach(() => { vi.useRealTimers(); });
 
@@ -91,6 +94,13 @@ describe("GET/PUT /api/strategy", () => {
     expect(body.suggested.cadence.slots[0]).toEqual({ weekday: 1, time: "08:30" });
     expect(repository.saveStrategy).not.toHaveBeenCalled();
     expect(repository.getStrategy).toHaveBeenCalledExactlyOnceWith(scope);
+  });
+
+  it("leaves topics the person asked for less of out of suggested pillars (user testing)", async () => {
+    repository.getStrategy.mockResolvedValue(null);
+    feedback.load.mockResolvedValue({ mutedSources: [], keywordAdjustments: { "retail media": -0.4 } });
+    const { body } = await call("get /api/strategy");
+    expect(body.suggested.pillars.map((pillar: { name: string }) => pillar.name)).toEqual(["Pricing"]);
   });
 
   it("saves with the expected revision in the session scope", async () => {

@@ -110,6 +110,13 @@ export const emailTemplates = {
     html: `<p>Your post was published to <strong>${escapeHtml(platformLabel(platform))}</strong>.</p>`,
     primaryCta: { label: "View published posts", url: `${appUrl()}/dashboard/content?view=published` },
   }),
+  /** The provider got the request but its answer was unclear; nothing is resent until the author says. */
+  postNeedsCheck: (platform: string): EmailContent => ({
+    subject: `Check whether your post is on ${platformLabel(platform)}`,
+    eyebrow: "Publishing update",
+    html: `<p>We sent your post to <strong>${escapeHtml(platformLabel(platform))}</strong>, but it didn't confirm whether the post went out.</p><p>Please check your ${escapeHtml(platformLabel(platform))} activity, then open Outbox and tell us what you see. We won't post it again until you do, so it can't appear twice.</p>`,
+    primaryCta: { label: "Open Outbox", url: `${appUrl()}/dashboard?folder=outbox` },
+  }),
   postFailed: (platform: string, reason: string): EmailContent => ({
     subject: `Publishing failed on ${platformLabel(platform)}`,
     eyebrow: "Publishing update",

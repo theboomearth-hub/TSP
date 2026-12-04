@@ -1354,7 +1354,7 @@ describe("editorial generation UI (mocked browser)", { timeout: 15_000 }, () => 
     expect(descriptions.every(Boolean)).toBe(true);
     expect(descriptions.join(" ")).toContain("23 / 280 characters");
     expect(descriptions.join(" ")).toContain("5,000");
-    expect(descriptions.join(" ")).toContain("raw characters");
+    expect(descriptions.join(" ")).toContain("too long to save");
     expect(await editor.evaluate(element => {
       const ids = (element.getAttribute("aria-describedby") ?? "").split(/\s+/);
       return ids.some(id => document.getElementById(id)?.getAttribute("role") === "alert");

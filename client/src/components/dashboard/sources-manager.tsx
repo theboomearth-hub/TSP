@@ -18,6 +18,27 @@ import type { UserSource } from "@shared/schema";
  * Settings and in a Sheet directly on the Discover page, so there's one
  * place a user can add as many URLs as they want, no pre-configured list.
  */
+/** Where a source comes from, readably: the site, or the site a news search follows. */
+function sourceSite(feedUrl: string): string {
+  try {
+    const url = new URL(feedUrl);
+    const site = url.hostname === "news.google.com" ? url.searchParams.get("q")?.match(/^site:(.+)$/)?.[1] : null;
+    if (site) return `${site} (followed through news search)`;
+    return url.hostname.replace(/^www\./, "");
+  } catch { return feedUrl; }
+}
+
+/** Publications that couldn't be connected, with the reason (user testing: failures were hidden here). */
+function PublicationFailures() {
+  const { data = [] } = useQuery<Array<{ name: string; status: string; message: string }>>({ queryKey: ["/api/sources/publications"], retry: false });
+  const failed = data.filter(item => item.status === "failed");
+  if (!failed.length) return null;
+  return <div role="status" className="mb-3 space-y-1 rounded-md border border-warning/40 bg-warning-subtle p-3 text-xs" data-testid="publication-failures">
+    <p className="font-medium">{failed.length === 1 ? "1 publication isn't connected" : `${failed.length} publications aren't connected`}</p>
+    <ul className="space-y-1">{failed.map(item => <li key={item.name}><span className="font-medium">{item.name}:</span> {item.message}</li>)}</ul>
+  </div>;
+}
+
 export function SourcesManagerContent() {
   const { toast } = useToast();
   const sourceInputId = useId();
@@ -52,7 +73,10 @@ export function SourcesManagerContent() {
     <div className="space-y-4">
       {sourcesLoading ? (
         <Skeleton className="h-10 w-full" />
-      ) : sources.length === 0 ? (
+      ) : (
+        <PublicationFailures />
+      )}
+      {sourcesLoading ? null : sources.length === 0 ? (
         <p className="text-sm text-muted-foreground">No sources added yet. Add a website or feed URL below.</p>
       ) : (
         <div className="space-y-2">
@@ -62,8 +86,9 @@ export function SourcesManagerContent() {
                 {source.sourceType === "webpage" ? <Globe className="h-4 w-4 text-info" /> : <Rss className="h-4 w-4 text-info" />}
               </div>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium">{source.name}</p>
-                <p className="truncate text-xs text-muted-foreground">{source.feedUrl}</p>
+                {/* Full names (two lines) and the site, not a cut-off URL (user testing: "Campaign …", "https://www...."). */}
+                <p className="line-clamp-2 break-words text-sm font-medium">{source.name}</p>
+                <p className="truncate text-xs text-muted-foreground" title={source.feedUrl}>{sourceSite(source.feedUrl)}</p>
                 {source.lastFetchStatus === "error" && (
                   <p className="break-words text-xs text-destructive">{source.lastFetchError || "This source could not be read. Try again later or check its URL."}</p>
                 )}

@@ -102,7 +102,7 @@ function tokenView(token: { id: string; label: string; tokenHint: string; create
 }
 
 function notConfigured(res: Response) {
-  return res.status(503).json({ message: "Newsletter forwarding is not available in this environment.", code: "inbound_unavailable" });
+  return res.status(503).json({ message: "Newsletter forwarding is coming soon.", code: "inbound_unavailable" });
 }
 
 function newAddressSecret() {

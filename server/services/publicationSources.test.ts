@@ -41,7 +41,7 @@ describe("publication resolution through real guarded discovery", () => {
     const errors = await resolvePublicationSources(scope, profile(url));
     expect(errors).toHaveLength(1);
     expect(network).not.toHaveBeenCalled(); expect(storage.completePublicationResolution).not.toHaveBeenCalled();
-    expect(storage.finishPublicationResolution).toHaveBeenCalledWith(scope, new URL(url).href, "claim-token", { status: "failed", error: errors[0] });
+    expect(storage.finishPublicationResolution).toHaveBeenCalledWith(scope, new URL(url).href, "claim-token", expect.objectContaining({ status: "failed", error: errors[0] }));
     expect(errors[0]).not.toContain(url);
   });
 
@@ -62,7 +62,7 @@ describe("publication resolution through real guarded discovery", () => {
     const errors = await resolvePublicationSources(scope, profile("https://news.test/"));
     expect(errors).toHaveLength(1); expect(errors[0]).not.toContain(location);
     expect(network).toHaveBeenCalledTimes(1); expect(storage.completePublicationResolution).not.toHaveBeenCalled();
-    expect(storage.finishPublicationResolution).toHaveBeenCalledWith(scope, "https://news.test/", "claim-token", { status: "failed", error: errors[0] });
+    expect(storage.finishPublicationResolution).toHaveBeenCalledWith(scope, "https://news.test/", "claim-token", expect.objectContaining({ status: "failed", error: errors[0] }));
   });
 
   it("does no work when the caller is already cancelled", async () => {

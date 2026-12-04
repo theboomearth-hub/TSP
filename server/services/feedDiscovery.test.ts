@@ -31,7 +31,7 @@ describe("bounded explicit-URL feed discovery", () => {
   });
   it.each(["blocked", "http", "timeout", "size"])("returns an honest %s error rather than a webpage success", async (code) => {
     network.mockRejectedValue(new CrawlError(code, "The source cannot be read."));
-    expect(await discoverFeed("https://news.test/")).toEqual({ error: "The source cannot be read." });
+    expect(await discoverFeed("https://news.test/")).toEqual({ error: "The source cannot be read.", code });
     expect(network).toHaveBeenCalledTimes(1);
   });
   it("caps probes, deduplicates failed requests and accepts a readable webpage fallback", async () => {
@@ -72,7 +72,7 @@ describe("bounded explicit-URL feed discovery", () => {
       if (/account|preferences|dashboard/.test(url)) return page(url, '<html><main>Log in to continue</main></html>');
       throw new CrawlError("http", "Not found");
     });
-    expect(await discoverFeed("https://news.test/")).toEqual({ error: expect.stringMatching(/No readable public articles/) });
+    expect(await discoverFeed("https://news.test/")).toEqual({ error: expect.stringMatching(/No readable public articles/), code: "quality" });
     expect(network.mock.calls.length).toBeLessThanOrEqual(16);
   });
   it("accepts a listing only after validating an actual public child article", async () => {
@@ -97,5 +97,60 @@ describe("bounded explicit-URL feed discovery", () => {
     const calls = network.mock.calls.length;
     await vi.advanceTimersByTimeAsync(12000);
     expect(network).toHaveBeenCalledTimes(calls);
+  });
+
+  describe("publishers that refuse automated readers (user testing, 1 Dec 2026)", () => {
+    const refused = (status = 403) => Object.assign(new CrawlError("http", `The source returned HTTP ${status}.`), { status });
+    const rss = '<?xml version="1.0"?><rss version="2.0"><channel><title>T</title><item><title>Story</title><link>https://www.socialexaminer.example.com/s</link></item></channel></rss>';
+
+    it("reads a verified feed for a known publisher without touching its blocked homepage", async () => {
+      network.mockImplementation(async (url: string) => {
+        if (url === "https://www.forbes.com/business/feed/") return page(url, rss, "application/rss+xml");
+        throw refused();
+      });
+      expect(await discoverFeed("https://www.forbes.com")).toMatchObject({ sourceType: "feed", feedUrl: "https://www.forbes.com/business/feed/" });
+      expect(network.mock.calls.map(([url]) => url)).not.toContain("https://www.forbes.com/");
+    });
+
+    it("finds the same site's conventional feed when the homepage answers 403", async () => {
+      network.mockImplementation(async (url: string) => {
+        if (url === "https://www.magazine-example.com/feed") return page("https://www.magazine-example.com/feed/", rss, "application/rss+xml");
+        throw refused();
+      });
+      expect(await discoverFeed("https://www.magazine-example.com/")).toMatchObject({ sourceType: "feed", feedUrl: "https://www.magazine-example.com/feed/" });
+    });
+
+    it("follows a site that blocks every page through a news search of that site only", async () => {
+      network.mockImplementation(async (url: string) => {
+        if (url.startsWith("https://news.google.com/rss/search")) {
+          expect(new URL(url).searchParams.get("q")).toBe("site:trade-example.com");
+          return page(url, rss, "application/rss+xml");
+        }
+        throw refused();
+      });
+      const found = await discoverFeed("https://www.trade-example.com/");
+      expect(found).toMatchObject({ sourceType: "feed", name: "trade-example.com" });
+      expect("feedUrl" in found && new URL(found.feedUrl).hostname).toBe("news.google.com");
+    });
+
+    it("keeps an honest error when even the site search finds nothing", async () => {
+      network.mockImplementation(async (url: string) => {
+        if (url.startsWith("https://news.google.com/")) return page(url, '<?xml version="1.0"?><rss version="2.0"><channel><title>T</title></channel></rss>', "application/rss+xml");
+        throw refused();
+      });
+      expect(await discoverFeed("https://www.trade-example.com/")).toMatchObject({ error: expect.stringContaining("HTTP 403"), code: "http" });
+    });
+
+    it.each(["http://203.0.113.9/", "https://intranet.internal/", "https://news.test/"])("never searches or probes further for %s", async url => {
+      network.mockRejectedValue(refused());
+      expect(await discoverFeed(url)).toHaveProperty("error");
+      expect(network).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not treat a missing page (404) as a refusal", async () => {
+      network.mockRejectedValue(refused(404));
+      expect(await discoverFeed("https://www.trade-example.com/")).toHaveProperty("error");
+      expect(network).toHaveBeenCalledTimes(1);
+    });
   });
 });

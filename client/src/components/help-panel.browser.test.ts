@@ -118,7 +118,9 @@ describe("help panel", { timeout: 20_000 }, () => {
     await page.goto(`${origin}/dashboard`);
     await page.getByTestId("button-navbar-help").click();
     await page.getByTestId("input-help-search").fill("reconnect");
-    await browserExpect(panel().getByRole("status")).toHaveText("2 results");
+    // Includes "A post needs checking", which covers a post that failed because LinkedIn needs reconnecting.
+    await browserExpect(panel().getByRole("status")).toHaveText("3 results");
+    await browserExpect(section("delivery-check")).toHaveAttribute("data-state", "open");
     await browserExpect(section("connections")).toHaveAttribute("data-state", "open");
     await browserExpect(section("troubleshooting")).toHaveAttribute("data-state", "open");
     await browserExpect(section("home")).toHaveCount(0);

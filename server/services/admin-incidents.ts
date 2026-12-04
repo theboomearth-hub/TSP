@@ -6,19 +6,30 @@ import { readWorkerHealth } from "../jobs/worker-health";
 import { readSchedulerExecutionHealth } from "../jobs/execution-health";
 import { waitingAge } from "./admin-jobs";
 import { AdminControlConflict } from "./admin-quotas";
+import { aiHealth, type AIHealth } from "./openRouter";
 
 export async function operationalSnapshot() {
   const queue = await getQueueHealth();
   const [workers, execution] = await Promise.all([readWorkerHealth(), readSchedulerExecutionHealth()]);
   const ages = queue.reachable && queue.queuesReady
     ? { inbox: await waitingAge("inbox"), publishing: await waitingAge("publishing") } : null;
-  return { generatedAt: new Date().toISOString(), queue, workers, execution, ages,
+  const snapshot: OperationalSnapshotBase & { ai?: AIHealth } = { generatedAt: new Date().toISOString(), queue, workers, execution, ages,
     expected: process.env.BACKGROUND_JOBS_ENABLED === "true" && process.env.NODE_ENV === "production" };
+  snapshot.ai = aiHealth();
+  return snapshot;
 }
-export type OperationalSnapshot = Awaited<ReturnType<typeof operationalSnapshot>>;
+type OperationalSnapshotBase = {
+  generatedAt: string; queue: Awaited<ReturnType<typeof getQueueHealth>>; workers: Awaited<ReturnType<typeof readWorkerHealth>>;
+  execution: Awaited<ReturnType<typeof readSchedulerExecutionHealth>>; ages: { inbox: Awaited<ReturnType<typeof waitingAge>>; publishing: Awaited<ReturnType<typeof waitingAge>> } | null;
+  expected: boolean;
+};
+export type OperationalSnapshot = OperationalSnapshotBase & { ai?: AIHealth };
 export function incidentSignals(snapshot: OperationalSnapshot) {
   const signals: { signal: string; active: boolean; severity: "warning" | "critical"; summary: string }[] = [];
   if (!snapshot.expected) return signals;
+  // AI writing is the product's core promise: a missing or rejected key is critical.
+  if (snapshot.ai) signals.push({ signal: "ai:configuration", active: snapshot.ai.status === "failing", severity: "critical",
+    summary: snapshot.ai.configured ? "AI provider rejected the key or model; every draft fails" : "No AI provider key is set; every draft fails" });
   signals.push({ signal: "queue:unavailable", active: !snapshot.queue.reachable || !snapshot.queue.queuesReady, severity: "critical", summary: "Required background queues unavailable" });
   if (snapshot.workers.available) {
     for (const kind of ["inbox", "publishing"] as const) signals.push({

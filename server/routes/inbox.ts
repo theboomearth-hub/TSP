@@ -37,10 +37,29 @@ export function registerInboxRoutes(app: Express) {
       const snoozed = parsed.data.snoozed ?? (status === "active" ? "exclude" : "include");
       const items = await storage.getInboxItems(scope, { limit, offset, order: "relevance", ...(status ? { status } : {}),
         ...(snoozed === "include" ? {} : { snoozed }) });
-      res.json(items);
+      // For you shows one copy of each story (the list is one page; see fetchInboxStatus).
+      res.json(status === "active" && !offset ? await storage.withoutStoryCopies(scope, items) : items);
     } catch (error) {
       console.error("Error fetching inbox:", error);
       res.status(500).json({ message: "Failed to fetch inbox" });
+    }
+  });
+
+  // The story page's brief: opening sentences and key figures taken from the article itself
+  // (user testing: story pages showed only a headline). No AI, nothing charged.
+  app.get("/api/inbox/:id/detail", requireDbUser, requirePermission("inbox:read:own"), async (req, res) => {
+    const controller = new AbortController();
+    res.on("close", () => { if (!res.writableFinished) controller.abort(); });
+    try {
+      const item = await storage.getInboxItem(authedOf(req).tenant, req.params.id);
+      if (!item) return res.status(404).json({ message: "Story not found" });
+      res.setHeader("Cache-Control", "private, max-age=300");
+      // Loaded on use: the shared index (and its database pool) stays out of this module's imports.
+      const { storyDetail } = await import("../services/storyDetail");
+      res.json(await storyDetail(item, controller.signal));
+    } catch (error) {
+      console.error("Error reading story detail:", error instanceof Error ? error.message : error);
+      res.status(500).json({ message: "Couldn't read this story right now." });
     }
   });
 

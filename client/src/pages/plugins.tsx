@@ -4,10 +4,11 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Field, fieldLabelRowClassName } from "@/components/ui/field";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { InfoTooltip } from "@/components/ui/info-tooltip";
 import { NativeSelect } from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
+import { allTimeZones, displayTimeZone, zoneLabel } from "@/lib/time-zones";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
@@ -25,7 +26,7 @@ function publishingValues(profile?: UserProfile) {
     defaultPlatform: profile?.defaultPlatform ?? "",
     defaultTone: profile?.defaultTone ?? "professional",
     preferredPublishTime: profile?.preferredPublishTime ?? "09:00",
-    timezone: profile?.timezone ?? "UTC",
+    timezone: displayTimeZone(profile) ?? "UTC",
     requirePublishReview: profile?.requirePublishReview ?? true,
   };
 }
@@ -43,6 +44,7 @@ export default function PluginsPage({ embedded = false }: SettingsPageProps = {}
   const effectiveDefault = available.some((item) => item.value === draft.defaultPlatform) ? draft.defaultPlatform : available[0]?.value ?? "";
   const effectiveEnabled = draft.enabledPlatforms.filter((value) => !disabled.has(value));
   const needsRepair = effectiveDefault !== draft.defaultPlatform || effectiveEnabled.length !== draft.enabledPlatforms.length;
+  const zones = allTimeZones(draft.timezone);
   let timezoneValid = true;
   try { new Intl.DateTimeFormat("en", { timeZone: draft.timezone }); } catch { timezoneValid = false; }
   const valid = Boolean(effectiveDefault) && timezoneValid && /^([01]\d|2[0-3]):[0-5]\d$/.test(draft.preferredPublishTime);
@@ -87,7 +89,12 @@ export default function PluginsPage({ embedded = false }: SettingsPageProps = {}
                 <Field id="default-platform" label="Default platform" render={(controlProps) => <NativeSelect {...controlProps} value={effectiveDefault} onChange={(event) => setDraft({ ...draft, defaultPlatform: event.target.value })}><option value="" disabled>Choose an enabled platform</option>{available.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</NativeSelect>} />
                 <Field id="default-tone" label="Default tone" render={(controlProps) => <NativeSelect {...controlProps} value={draft.defaultTone} onChange={(event) => setDraft({ ...draft, defaultTone: event.target.value })}>{CREATE_TONES.map((tone) => <option key={tone.value} value={tone.value}>{tone.label}</option>)}</NativeSelect>} />
                 <Field id="publish-time" label="Preferred time" render={(controlProps) => <Input {...controlProps} required type="time" value={draft.preferredPublishTime} onChange={(event) => setDraft({ ...draft, preferredPublishTime: event.target.value })} />} />
-                <div className="min-w-0 space-y-2"><div className={fieldLabelRowClassName}><Label htmlFor="publish-timezone">Timezone</Label><InfoTooltip label="Timezone" descriptionId="timezone-help">Use an IANA timezone, such as UTC or Asia/Kolkata.</InfoTooltip></div><Input id="publish-timezone" required value={draft.timezone} aria-invalid={!timezoneValid} aria-describedby="timezone-help" onChange={(event) => setDraft({ ...draft, timezone: event.target.value })} /></div>
+                <div className="min-w-0 space-y-1">
+                  {/* A searchable list of real zones instead of a free-text IANA box (user testing). */}
+                  <SearchableSelect label="Timezone" value={draft.timezone} options={zones} onChange={(timezone) => setDraft({ ...draft, timezone })}
+                    searchPlaceholder="Search, e.g. Kolkata or London" emptyMessage="No matching time zone" />
+                  <p className="text-xs text-muted-foreground" id="timezone-help">Calendar, plan and scheduled times show in {zoneLabel(draft.timezone)}.</p>
+                </div>
               </div>
               <label className="flex min-h-11 items-center gap-3" htmlFor="publish-review"><span className="flex h-11 w-11 shrink-0 items-center justify-center"><input id="publish-review" type="checkbox" role="switch" className="h-5 w-5 accent-primary" checked={draft.requirePublishReview} onChange={(event) => setDraft({ ...draft, requirePublishReview: event.target.checked })} /></span>Require review before publishing</label>
               {!effectiveDefault && <p role="alert" className="text-sm text-destructive">Enable at least one available platform before saving publishing defaults.</p>}

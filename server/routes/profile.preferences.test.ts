@@ -204,7 +204,8 @@ describe("profile PATCH preferences", () => {
     const response = await request(app).patch("/api/profile").send(preferences);
     expect(response.status).toBe(200);
     const { dailyDigest, contentAlerts, productUpdates, ...profileOnly } = preferences;
-    expect(mocks.storage.updateUserProfile).toHaveBeenCalledWith(mocks.scope, { ...profileOnly, enabledPlatforms: ["linkedin"] });
+    // Saving a time zone here marks it as chosen, so it never follows the browser again.
+    expect(mocks.storage.updateUserProfile).toHaveBeenCalledWith(mocks.scope, { ...profileOnly, timezoneChosen: true, enabledPlatforms: ["linkedin"] });
     expect(mocks.updateEmailPreferences).toHaveBeenCalledWith(mocks.scope.userId, { dailyDigest, contentAlerts, productUpdates });
   });
 

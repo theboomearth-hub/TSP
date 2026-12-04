@@ -118,7 +118,7 @@ describe("inbox app tour", () => {
     await assertStep("Find a story in your Inbox");
     await browserExpect(page.getByTestId("route")).toHaveText("/dashboard");
     await browserExpect(page.getByRole("button", { name: "Use my own idea" })).toHaveCount(0);
-    await browserExpect(page.getByText("Step 5 of 8")).toBeVisible();
+    await browserExpect(page.getByText("Step 2 of 5")).toBeVisible(); // Workspace steps only.
     await assertSpotlight('[data-testid="button-generate-story"]');
     await assertDone(false);
     await page.getByRole("button", { name: "Draft my take", exact: true }).click();

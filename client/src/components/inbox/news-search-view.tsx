@@ -17,7 +17,6 @@ import { cn } from "@/lib/utils";
 import { hasSearchTerms, newsQueryChips, parseNewsQuery } from "@shared/news-search";
 import { trackInbox } from "@/lib/inbox-analytics";
 
-const PROVIDER_NAMES: Record<keyof NewsSearchResponse["providers"], string> = { pool: "Our story index", google: "Google News", bing: "Bing News" };
 const message = (error: unknown, fallback = "Try again.") => error instanceof Error && error.message ? error.message : fallback;
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map(word => word[0]?.toUpperCase()).join("") || "?";
 const quoted = (text: string) => `\u201c${text}\u201d`;
@@ -156,7 +155,8 @@ export function NewsSearchView({ query, savedId }: Readonly<{ query: string; sav
           </ul>}
           {parsed.warnings.map(warning => <p key={warning} role="status" className="flex items-start gap-1.5"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />{warning}</p>)}
           {failedProviders.length > 0 && !allFailed && <p role="status" className="text-muted-foreground" data-testid="text-provider-note">
-            {failedProviders.map(name => PROVIDER_NAMES[name]).join(" and ")} didn’t answer in time, so some stories may be missing. Try again in a minute.
+            {/* No vendor names in product copy (user testing). */}
+            {failedProviders.length === 1 && failedProviders[0] === "pool" ? "Our story index" : "Some news sources"} didn’t answer in time, so a few stories may be missing. Try again in a minute.
           </p>}
         </div>}
         <div className="min-h-0 flex-1 overflow-y-auto">

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { DeliveryCheck, needsDeliveryCheck } from "@/components/delivery-check";
 import { Link } from "wouter";
 import { AlertTriangle, ArrowLeft, CalendarDays, Copy, ExternalLink, Pencil, Trash2, XCircle } from "lucide-react";
 import { useIsSignedIn } from "@/lib/dev-auth";
@@ -22,8 +23,8 @@ import type { PostFolder } from "@shared/inbox-view";
 const FOLDERS: Record<PostFolder, { title: string; note: string; empty: string }> = {
   drafts: { title: "Drafts", note: "Saved posts. Continue one in the composer and post it in one click.", empty: "No drafts. Press Compose, or draft your take on a story." },
   scheduled: { title: "Scheduled", note: "Posts waiting to send to LinkedIn. Nothing posts before its time.", empty: "Nothing scheduled. Use the arrow next to Post to pick a time." },
-  posted: { title: "Posted", note: "Posts LinkedIn confirmed, plus demo runs marked Demo only (those were never sent).", empty: "Nothing posted yet." },
-  outbox: { title: "Outbox", note: "Delivery failed or isn't confirmed. Check LinkedIn before trying again so nothing is posted twice.", empty: "Nothing needs attention." },
+  posted: { title: "Posted", note: "Posts LinkedIn confirmed.", empty: "Nothing posted yet." },
+  outbox: { title: "Outbox", note: "Posts that weren't sent, or that LinkedIn didn't confirm. Nothing here is sent again until you choose.", empty: "Nothing needs attention." },
 };
 const PLATFORM_NAMES: Record<string, string> = { linkedin: "LinkedIn", twitter: "X", x: "X", facebook: "Facebook", instagram: "Instagram", threads: "Threads", bluesky: "Bluesky", mastodon: "Mastodon" };
 const platformName = (platform: string) => PLATFORM_NAMES[platform] ?? platform;
@@ -38,6 +39,9 @@ function listTime(at: number, folder: PostFolder, now = new Date()): string {
   if (date.toDateString() === now.toDateString()) return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(date.getFullYear() === now.getFullYear() ? {} : { year: "2-digit" }) });
 }
+
+/** Proper empty-state titles (user testing: "No posted"). */
+const EMPTY_TITLES: Record<string, string> = { drafts: "No drafts yet", scheduled: "Nothing scheduled", posted: "Nothing posted yet", outbox: "Nothing needs attention" };
 
 /** Gmail's Drafts / Scheduled / Sent / Outbox for your LinkedIn posts. Full controls stay in Content. */
 export function PostFolderView({ folder }: Readonly<{ folder: PostFolder }>) {
@@ -104,7 +108,7 @@ export function PostFolderView({ folder }: Readonly<{ folder: PostFolder }>) {
                 </li>;
               })}</ul>
             : <div className="flex flex-col items-center px-6 py-14 text-center">
-                <h3 className="text-base font-semibold">{query.trim() ? "No matching posts" : `No ${info.title.toLowerCase()}`}</h3>
+                <h3 className="text-base font-semibold">{query.trim() ? "No matching posts" : EMPTY_TITLES[folder]}</h3>
                 <p className="mt-1 max-w-sm text-sm text-muted-foreground">{query.trim() ? "Try another search." : info.empty}</p>
               </div>}
         </div>
@@ -125,6 +129,8 @@ function PostPane({ row, folder, schedulesReady, onBack }: Readonly<{ row: PostR
   const linkedin = draft.platform === "linkedin";
   const status = schedule && folder !== "drafts" ? publishingStatus(schedule) : null;
   const failure = schedule?.lastError ?? schedule?.targets?.find(target => target.lastError)?.lastError ?? null;
+  const checks = (schedule?.targets ?? []).filter(target => needsDeliveryCheck(target));
+  const failedTarget = schedule?.targets?.find(target => target.status === "failed");
 
   const run = async (action: () => Promise<void>, success: { title: string; description?: string }, fallback: string) => {
     setWorking(true);
@@ -154,10 +160,15 @@ function PostPane({ row, folder, schedulesReady, onBack }: Readonly<{ row: PostR
       <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         <span className="rounded border px-1.5 font-medium text-foreground">{platformName(draft.platform)}</span>{meta}
       </p>
-      {folder === "outbox" && <div role="alert" className="mt-4 rounded-md border border-warning/40 bg-warning-subtle px-3 py-2 text-sm">
-        <p className="font-medium">Delivery needs checking</p>
-        <p className="mt-1 text-muted-foreground">{failure ?? "LinkedIn did not confirm this post."} Check your LinkedIn profile before retrying in Content, so it is not posted twice.</p>
-      </div>}
+      {folder === "outbox" && (checks.length
+        ? checks.map(target => <DeliveryCheck key={target.id} draftId={draft.id} target={target} />)
+        : <div role="alert" className="mt-4 rounded-md border border-warning/40 bg-warning-subtle px-3 py-2 text-sm">
+          <p className="font-medium">{failedTarget ? "This post wasn't sent" : "This post needs a look"}</p>
+          <p className="mt-1 text-muted-foreground">{failure ?? "It couldn't be confirmed."}</p>
+          {failedTarget && <Button size="sm" className="mt-2" disabled={working} data-testid="button-outbox-retry"
+            onClick={() => void run(async () => { await apiRequest("POST", `/api/drafts/${encodeURIComponent(draft.id)}/schedule/targets/${encodeURIComponent(failedTarget.id)}/retry`); },
+              { title: "Sending again", description: "You'll see the result in Posted or Outbox." }, "Couldn't send it again")}>Try again</Button>}
+        </div>)}
       {status?.key === "simulated" && <p className="mt-4 rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">Demo only: publishing was in sandbox mode, so nothing was sent to LinkedIn.</p>}
       <div className="mt-4 rounded-md border bg-background p-4">
         <p className="whitespace-pre-wrap break-words text-sm leading-relaxed" data-testid="text-post-content">{draft.content}</p>
@@ -181,7 +192,7 @@ function PostPane({ row, folder, schedulesReady, onBack }: Readonly<{ row: PostR
           <XCircle className="mr-2 h-4 w-4" aria-hidden="true" />Cancel schedule
         </Button>}
         {folder === "scheduled" && <Button variant="outline" asChild><Link href="/dashboard/calendar"><CalendarDays className="mr-2 h-4 w-4" aria-hidden="true" />Open Calendar</Link></Button>}
-        {folder === "outbox" && <Button asChild><Link href={contentHref(draft.id)}>Review in Content</Link></Button>}
+
         {folder === "posted" && <Button variant="outline" onClick={() => void copy()}><Copy className="mr-2 h-4 w-4" aria-hidden="true" />Copy text</Button>}
       </div>
       {folder === "scheduled" && schedulesReady && !canChangeSchedule(schedule) && <p className="mt-3 text-xs text-muted-foreground">This post is already sending, so it can’t be cancelled here. Check its status in Content.</p>}

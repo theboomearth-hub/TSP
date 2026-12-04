@@ -99,6 +99,9 @@ export function BillingPanel({ compact = false }: Readonly<{ compact?: boolean }
   const subscription = data.subscription;
   const canCancel = canCancelSubscription(subscription);
   const paidPlans = plansForCurrency(data.plans, "USD");
+  // Show what yearly saves over twelve monthly payments (user testing: $200 vs $240 wasn't stated).
+  const monthly = paidPlans.find(plan => plan.interval === "monthly");
+  const yearlySaving = (plan: { interval: string; amount: number }) => monthly && plan.interval === "annual" ? monthly.amount * 12 - plan.amount : 0;
   const now = Date.now();
   const billingStatus = billingStatusLabel(subscription, now);
   const periodLabel = billingPeriodLabel(subscription, now);
@@ -124,15 +127,15 @@ export function BillingPanel({ compact = false }: Readonly<{ compact?: boolean }
           <option value="subscription">Recurring subscription</option>
         </NativeSelect>} />
         {checkoutMode === "subscription" && <><Field id="billing-cycles" label="Number of recurring billing cycles (1–100)" render={(controlProps) => <Input {...controlProps} type="number" min={1} max={100} step={1} value={cycles} disabled={checkoutPending !== null} onChange={event => setCycles(event.target.value)} />} /><p className="text-sm text-muted-foreground">Charged each catalog interval for the number of cycles you choose. Requires a configured provider plan.</p></>}
-        <p className="text-sm text-muted-foreground">One generation attempt makes one post. Attempts that fail before any AI work (an unreadable link or an AI provider outage) don't count; other failed or cancelled attempts do. Free allowances reset at midnight UTC.</p>
+        <p className="text-sm text-muted-foreground">One generation attempt makes one post. Attempts that fail because of a problem on our side (the writing service is down, busy or not set up) or because a link can't be read don't count. Other failed or cancelled attempts do. Free allowances reset at midnight UTC.</p>
       </CardContent></Card>
       {paidPlans.length > 0 && <Card><CardHeader><CardTitle>Available plans · USD</CardTitle>
       </CardHeader><CardContent className="grid gap-4 md:grid-cols-2">
         {paidPlans.map((plan) => {
-          let label = checkoutMode === "order" ? "Buy one interval" : "Start recurring checkout";
+          let label = checkoutMode === "order" ? `Pay for one ${intervalUnit(plan.interval)}` : "Upgrade";
           if (data.currentPlan?.id === plan.id) label = "Current plan";
           if (checkoutPending === plan.id) label = "Opening checkout…";
-          return <div key={plan.id} className="rounded-md border p-5"><h3 className="text-lg font-semibold">{plan.name}</h3><p className="text-sm text-muted-foreground">{plan.description}</p><p className="mt-2 text-xl font-semibold">{formatPrice(plan.amount, plan.currency)}<span className="text-sm font-normal"> / {intervalUnit(plan.interval)}</span></p><ul className="my-4 space-y-2">{plan.features.map((feature) => <li key={feature} className="flex gap-2 text-sm"><Check className="h-4 w-4 shrink-0 text-success" />{feature}</li>)}</ul>{checkoutMode === "subscription" && !plan.recurringAvailable && <p className="mb-3 text-sm text-muted-foreground">Recurring checkout is not configured for this plan.</p>}<Button disabled={!data.configured || checkoutPending !== null || data.currentPlan?.id === plan.id || (checkoutMode === "subscription" && !plan.recurringAvailable)} onClick={() => startCheckout(plan.id)}>{label}</Button></div>;
+          return <div key={plan.id} className="rounded-md border p-5"><h3 className="text-lg font-semibold">{plan.name}</h3><p className="text-sm text-muted-foreground">{plan.description}</p><p className="mt-2 text-xl font-semibold">{formatPrice(plan.amount, plan.currency)}<span className="text-sm font-normal"> / {intervalUnit(plan.interval)}</span></p>{yearlySaving(plan) > 0 && <p className="text-sm font-medium text-success" data-testid={`text-saving-${plan.id}`}>Save {formatPrice(yearlySaving(plan), plan.currency)} a year compared with monthly</p>}<ul className="my-4 space-y-2">{plan.features.map((feature) => <li key={feature} className="flex gap-2 text-sm"><Check className="h-4 w-4 shrink-0 text-success" />{feature}</li>)}</ul>{checkoutMode === "subscription" && !plan.recurringAvailable && <p className="mb-3 text-sm text-muted-foreground">Recurring checkout is not configured for this plan.</p>}<Button disabled={!data.configured || checkoutPending !== null || data.currentPlan?.id === plan.id || (checkoutMode === "subscription" && !plan.recurringAvailable)} onClick={() => startCheckout(plan.id)}>{label}</Button></div>;
         })}
       </CardContent></Card>}
       <div className="grid gap-4 lg:grid-cols-2">

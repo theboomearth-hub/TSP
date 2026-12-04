@@ -72,7 +72,7 @@ export default function Pricing() {
   const monthly = paid.find(plan => plan.interval === "monthly");
   const yearly = paid.find(plan => plan.interval === "annual");
   const saving = monthly && yearly ? yearlySaving(monthly.amount, yearly.amount) : 0;
-  const startFree = { label: isSignedIn ? "Go to Dashboard" : "Start free", href: isSignedIn ? "/dashboard" : "/sign-up" };
+  const startFree = { label: isSignedIn ? "Open your workspace" : "Start free", href: isSignedIn ? "/dashboard" : "/sign-up" };
   const notYet = "Global checkout opens soon.";
   // Signed-out visitors would hit a sign-in wall at the billing page; account creation comes first.
   const buy = (plan: PublicBillingPlan) => plan.available === false ? startFree

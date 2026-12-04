@@ -17,7 +17,7 @@ export function PlanPanel() {
         <h3 id="plan-panel-week" className="font-semibold">Next 7 days</h3>
         <Link href="/dashboard?folder=ideas&view=plan" className="text-xs font-semibold text-primary hover:underline">Full plan</Link>
       </div>
-      {plan.isPending ? <p className="text-xs text-muted-foreground">Loading your plan…</p>
+      {plan.isPending ? <ul aria-label="Loading your plan" aria-busy="true" className="space-y-2 py-1">{[0, 1, 2].map(row => <li key={row} className="h-9 animate-pulse rounded-md bg-muted" />)}</ul>
         : plan.isError ? <p role="alert" className="text-xs text-muted-foreground">Your plan could not be loaded.</p>
         : week.length ? <ul aria-label="Next 7 days" data-testid="plan-panel-week">{week.map(entry => <PlanRow key={entry.key} entry={entry} compact />)}</ul>
         : <p className="text-xs text-muted-foreground">Nothing planned this week. Set your posting days in <Link href="/dashboard?folder=ideas&view=strategy" className="font-semibold text-primary hover:underline">Strategy</Link>.</p>}

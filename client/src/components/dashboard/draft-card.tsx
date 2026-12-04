@@ -195,7 +195,11 @@ export function DraftCard({
           {(isPublished || draft.status === "published" || !!draft.publishedAt) && onCopyToDraft
             ? <Button variant="outline" size="sm" onClick={onCopyToDraft}>Copy to new draft</Button>
             : <Button size="sm" disabled={!canEdit || !canEditDraft(draft, schedule)} onClick={onEdit} data-testid={`button-edit-preview-${draft.id}`}><Pencil className="h-3.5 w-3.5" />Edit draft</Button>}
-          {!isPublished && !needsAttention && <Button variant="outline" size="sm" disabled={!canSchedule} onClick={onSchedule} data-testid={`button-schedule-${draft.id}`}><CalendarClock className="h-3.5 w-3.5" />{isScheduled ? "Reschedule" : "Schedule"}</Button>}
+          {/* A disabled button shows no tooltip, so the reason sits on a wrapper (user testing: greyed out, no explanation). */}
+          {!isPublished && !needsAttention && <span title={!canSchedule ? scheduleBlocker ?? "This draft can't be scheduled yet." : undefined} className="inline-flex">
+            <Button variant="outline" size="sm" disabled={!canSchedule} onClick={onSchedule} data-testid={`button-schedule-${draft.id}`} aria-describedby={!canSchedule && scheduleBlocker ? `schedule-blocker-${draft.id}` : undefined}><CalendarClock className="h-3.5 w-3.5" />{isScheduled ? "Reschedule" : "Schedule"}</Button>
+          </span>}
+          {!isPublished && !needsAttention && !canSchedule && scheduleBlocker && <span id={`schedule-blocker-${draft.id}`} className="sr-only">{scheduleBlocker}</span>}
           <Button variant="ghost" size="sm" onClick={onPost} data-testid={`button-post-${draft.id}`}><Send className="h-3.5 w-3.5" />Publishing options</Button>
         </div>
         {scheduleBlocker && !isPublished && <div className="mb-4 rounded-lg border bg-muted/30 p-3 text-sm">

@@ -188,3 +188,30 @@ describe("graceful shutdown", () => {
     }
   });
 });
+describe("readiness gate for AI writing", () => {
+  const clearAI = () => { for (const key of ["AI_PROVIDER", "AI_FALLBACK_PROVIDER", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "OPENROUTER_API_KEY", "AI_INTEGRATIONS_GEMINI_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"]) vi.stubEnv(key, ""); };
+
+  it("refuses production readiness when no AI key is set, without naming any value", async () => {
+    clearAI();
+    vi.stubEnv("NODE_ENV", "production");
+    const res = await request(app).get("/readyz");
+    expect(res.status).toBe(503);
+    expect(res.body).toMatchObject({ status: "not_ready", ai: "failing", aiConfigured: false });
+  });
+
+  it("is ready in production once a key for the chosen provider is set", async () => {
+    clearAI();
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("ANTHROPIC_API_KEY", "unit-test-only");
+    const res = await request(app).get("/readyz");
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ status: "ok", ai: "ok", aiConfigured: true });
+    expect(JSON.stringify(res.body)).not.toContain("unit-test-only");
+  });
+
+  it("does not block local development without a key", async () => {
+    clearAI();
+    vi.stubEnv("NODE_ENV", "development");
+    expect((await request(app).get("/readyz")).status).toBe(200);
+  });
+});

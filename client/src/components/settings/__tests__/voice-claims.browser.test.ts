@@ -70,10 +70,14 @@ beforeEach(async () => {
   await page.goto(origin);
 });
 afterEach(async () => { await context.close(); expect(errors).toEqual([]); });
+const section = () => page.getByRole("region", { name: "Writing samples", exact: true });
+const sampleBox = () => section().getByRole("textbox", { name: /^(New|Edit) writing sample$/ });
+const voiceSwitch = () => section().getByRole("switch", { name: "Use my samples in new drafts", exact: true });
+const status = (state: "On" | "Off") => section().getByText(state, { exact: true });
 
 describe("optional voice and honest human review UI", () => {
   it("does not fetch or retain history just by mounting or editing text", async () => {
-    await browserExpect(page.getByRole("button", { name: "Manage optional voice" })).toBeVisible();
+    await browserExpect(page.getByRole("button", { name: "Show my writing samples" })).toBeVisible();
     await page.evaluate(() => (window as any).setDraftText("A locally edited text that is not approved."));
     expect(calls).toEqual([]);
     await page.getByRole("button", { name: "Approve an edit as a voice sample…" }).click();
@@ -82,18 +86,23 @@ describe("optional voice and honest human review UI", () => {
     expect(calls).toEqual([]);
   });
   it("adds, enables, reapproves an edit, removes, restores and permanently forgets", async () => {
-    await page.getByRole("button", { name: "Manage optional voice" }).click();
+    await page.getByRole("button", { name: "Show my writing samples" }).click();
     const text = "I prefer direct sentences and measured conclusions.";
-    await page.getByLabel("Voice sample text").fill(text);
+    await sampleBox().fill(text);
     await browserExpect(page.getByRole("button", { name: "Approve and add sample" })).toBeDisabled();
     await page.getByRole("checkbox", { name: /I approve retaining/ }).check();
     await page.getByRole("button", { name: "Approve and add sample" }).click();
     await browserExpect(page.getByRole("button", { name: "Edit sample", exact: true })).toBeVisible();
     expect(voice.enabled).toBe(false);
-    await page.getByRole("button", { name: "Enable approved samples as tone guidance" }).click();
-    await browserExpect(page.getByRole("button", { name: "Disable voice guidance" })).toBeVisible();
+    await browserExpect(voiceSwitch()).not.toBeChecked();
+    await browserExpect(status("Off")).toBeVisible();
+    await voiceSwitch().click();
+    await browserExpect(voiceSwitch()).toBeChecked();
+    await browserExpect(status("On")).toBeVisible();
+    await browserExpect(status("Off")).toHaveCount(0);
+    expect(voice.enabled).toBe(true);
     await page.getByRole("button", { name: "Edit sample", exact: true }).click();
-    await page.getByLabel("Voice sample text").fill(text + " Revised.");
+    await sampleBox().fill(text + " Revised.");
     await browserExpect(page.getByRole("button", { name: "Approve sample changes" })).toBeDisabled();
     await page.getByRole("checkbox", { name: /I approve retaining/ }).check();
     await page.getByRole("button", { name: "Approve sample changes" }).click();
@@ -121,14 +130,14 @@ describe("optional voice and honest human review UI", () => {
     expect(calls.filter(call => call.method === "PATCH")).toHaveLength(1);
   });
   it("preserves input and shows honest failure instead of claiming approval", async () => {
-    await page.getByRole("button", { name: "Manage optional voice" }).click();
+    await page.getByRole("button", { name: "Show my writing samples" }).click();
     const text = "This exact text must survive an API failure.";
-    await page.getByLabel("Voice sample text").fill(text);
+    await sampleBox().fill(text);
     await page.getByRole("checkbox", { name: /I approve retaining/ }).check();
     fail = true;
     await page.getByRole("button", { name: "Approve and add sample" }).click();
     await browserExpect(page.getByRole("alert")).toContainText("Change could not be confirmed");
-    await browserExpect(page.getByLabel("Voice sample text")).toHaveValue(text);
+    await browserExpect(sampleBox()).toHaveValue(text);
     expect(voice.samples).toHaveLength(0);
   });
   it("shows textual support, never fact verified, and resets human acknowledgement on every edit", async () => {
@@ -148,20 +157,20 @@ describe("optional voice and honest human review UI", () => {
     expect(calls).toEqual([]);
   });
   it("does not leave previous account samples or approvals after an account remount", async () => {
-    await page.getByRole("button", { name: "Manage optional voice" }).click();
-    await page.getByLabel("Voice sample text").fill("Private unsaved writing on account A.");
+    await page.getByRole("button", { name: "Show my writing samples" }).click();
+    await sampleBox().fill("Private unsaved writing on account A.");
     await page.getByRole("checkbox", { name: /I have reviewed/ }).check();
     await page.evaluate(() => (window as any).changeAccount("account-b"));
-    await browserExpect(page.getByLabel("Voice sample text")).toHaveCount(0);
+    await browserExpect(sampleBox()).toHaveCount(0);
     await browserExpect(page.getByRole("checkbox", { name: /I have reviewed/ })).not.toBeChecked();
     expect(calls.filter(call => call.method === "PATCH")).toEqual([]);
   });
   it("requires fresh consent after changing sample text or type", async () => {
-    await page.getByRole("button", { name: "Manage optional voice" }).click();
-    await page.getByLabel("Voice sample text").fill("My first explicitly selected writing sample.");
+    await page.getByRole("button", { name: "Show my writing samples" }).click();
+    await sampleBox().fill("My first explicitly selected writing sample.");
     const consent = page.getByRole("checkbox", { name: /I approve retaining/ });
     await consent.check();
-    await page.getByLabel("Voice sample text").fill("Different writing requires a different approval.");
+    await sampleBox().fill("Different writing requires a different approval.");
     await browserExpect(consent).not.toBeChecked();
     await consent.check();
     await page.getByLabel("Sample type").selectOption("approved-edit");
@@ -170,33 +179,33 @@ describe("optional voice and honest human review UI", () => {
     expect(calls.filter(call => call.method === "PATCH")).toEqual([]);
   });
   it("retains an unsaved sample when toggling voice and guards navigation", async () => {
-    await page.getByRole("button", { name: "Manage optional voice" }).click();
+    await page.getByRole("button", { name: "Show my writing samples" }).click();
     const text = "Keep my unapproved sample until I decide to save it.";
-    await page.getByLabel("Voice sample text").fill(text);
-    await page.getByRole("button", { name: "Enable approved samples as tone guidance" }).click();
-    await browserExpect(page.getByRole("button", { name: "Disable voice guidance" })).toBeVisible();
-    await browserExpect(page.getByLabel("Voice sample text")).toHaveValue(text);
+    await sampleBox().fill(text);
+    await voiceSwitch().click();
+    await browserExpect(voiceSwitch()).toBeChecked();
+    await browserExpect(sampleBox()).toHaveValue(text);
     let prompted = false;
     page.once("dialog", async dialog => { prompted = true; await dialog.dismiss(); });
     await page.evaluate(() => history.pushState({}, "", "/elsewhere"));
     expect(prompted).toBe(true);
     expect(new URL(page.url()).pathname).toBe("/");
-    await browserExpect(page.getByLabel("Voice sample text")).toHaveValue(text);
+    await browserExpect(sampleBox()).toHaveValue(text);
     expect(voice.samples).toEqual([]);
   });
   it("does not silently retry a stale revision; reload preserves the sample", async () => {
-    await page.getByRole("button", { name: "Manage optional voice" }).click();
+    await page.getByRole("button", { name: "Show my writing samples" }).click();
     const text = "Another tab changed my settings while I was editing.";
-    await page.getByLabel("Voice sample text").fill(text);
+    await sampleBox().fill(text);
     await page.getByRole("checkbox", { name: /I approve retaining/ }).check();
     voice.revision++;
     await page.getByRole("button", { name: "Approve and add sample" }).click();
-    await browserExpect(page.getByRole("alert")).toContainText("Reload voice settings");
+    await browserExpect(page.getByRole("alert")).toContainText("Reload writing samples");
     expect(calls.filter(call => call.method === "PATCH")).toHaveLength(1);
     expect(voice.samples).toEqual([]);
-    await page.getByRole("button", { name: "Reload voice settings" }).click();
-    await browserExpect(page.getByRole("button", { name: "Reload voice settings" })).toBeEnabled();
-    await browserExpect(page.getByLabel("Voice sample text")).toHaveValue(text);
+    await page.getByRole("button", { name: "Reload writing samples" }).click();
+    await browserExpect(page.getByRole("button", { name: "Reload writing samples" })).toBeEnabled();
+    await browserExpect(sampleBox()).toHaveValue(text);
     await page.getByRole("button", { name: "Approve and add sample" }).click();
     await browserExpect(page.getByRole("button", { name: "Edit sample", exact: true })).toBeVisible();
     expect(voice.samples[0].text).toBe(text);

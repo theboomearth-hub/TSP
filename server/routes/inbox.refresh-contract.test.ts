@@ -7,7 +7,8 @@ import { inboxRefreshMessage, type InboxRefreshOutcome, type InboxRefreshResult 
 const fixtures = vi.hoisted(() => ({
   scope: { tenantId: "tenant", userId: "reader" },
   storage: { getInboxRefreshReceipt: vi.fn(), getUserProfile: vi.fn(), getUser: vi.fn(), createEngineRunLog: vi.fn(),
-    updateInboxItem: vi.fn(), getInboxItems: vi.fn(), addInboxItem: vi.fn() },
+    updateInboxItem: vi.fn(), getInboxItems: vi.fn(), addInboxItem: vi.fn(),
+    withoutStoryCopies: vi.fn(async (_scope: unknown, rows: unknown[]) => rows) },
   process: vi.fn(), enqueue: vi.fn(), status: vi.fn(), getQueue: vi.fn(), getRun: vi.fn(),
   Capacity: class extends Error {}, Conflict: class extends Error {},
 }));
@@ -42,6 +43,7 @@ function job(id = "same-job") {
 }
 beforeEach(() => {
   vi.resetAllMocks();
+  fixtures.storage.withoutStoryCopies.mockImplementation(async (_scope: unknown, rows: unknown[]) => rows);
   fixtures.storage.getInboxRefreshReceipt.mockResolvedValue(undefined);
   fixtures.storage.getUserProfile.mockResolvedValue({ id: "profile" });
   fixtures.storage.getUser.mockResolvedValue({ industry: "other" });

@@ -13,6 +13,13 @@ const statusLabels: Record<PublicationSourceStatus["status"], string> = {
   removed: "Removed",
 };
 
+/** "20 Nov, 2:29 PM" in the reader's own time zone (user testing flagged raw ISO timestamps). */
+function formatWhen(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+}
+
 /** Reads saved resolution results only; never starts discovery or crawls a URL. */
 export function PublicationSourceFeedback() {
   const { data = [], isLoading, isError, isFetching, refetch } = useQuery<PublicationSourceStatus[]>({
@@ -31,10 +38,11 @@ export function PublicationSourceFeedback() {
   } else {
     feedback = <ul className="space-y-3" aria-label="Publication resolution results">
       {data.map((item) => <li key={item.name} className="text-sm [overflow-wrap:anywhere]">
-        <p><span className="font-medium">{item.name}</span> — {statusLabels[item.status]}</p>
+        <p><span className="font-medium">{item.name}</span> — <span className={item.status === "failed" ? "font-medium text-destructive" : undefined}>{statusLabels[item.status]}</span></p>
         {item.url && <p className="text-xs text-muted-foreground">{item.url}</p>}
         <p className="text-xs text-muted-foreground">{item.message}</p>
-        {item.lastAttemptAt && <p className="text-xs text-muted-foreground">Last attempt: <time dateTime={item.lastAttemptAt}>{item.lastAttemptAt}</time></p>}
+        {item.lastAttemptAt && <p className="text-xs text-muted-foreground">{item.status === "connected" ? "Connected since" : "Last checked"}:{" "}
+          <time dateTime={item.lastAttemptAt}>{formatWhen(item.lastAttemptAt)}</time></p>}
       </li>)}
     </ul>;
   }

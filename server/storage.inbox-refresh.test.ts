@@ -6,7 +6,7 @@ import { db, pool } from "./db";
 import { ownerDb, ownerPool } from "../test/db-owner";
 import { drafts, inboxItems, inboxRefreshReceipts, tenantMembers, tenants, users, userProfiles, type InsertInboxItem } from "@shared/schema";
 import { canonicalHttpUrl } from "@shared/canonical-url";
-import { storage, InboxCapacityError, InboxCanonicalConflictError, InboxOperationConflictError, type TenantScope } from "./storage";
+import { storage, InboxCanonicalConflictError, InboxOperationConflictError, type TenantScope } from "./storage";
 
 vi.mock("./services/publicationSources", () => ({ resolvePublicationSources: vi.fn().mockResolvedValue([]) }));
 vi.mock("./services/keywordSearch", async (importOriginal) => {
@@ -299,15 +299,13 @@ describe("atomic inbox storage contract", () => {
     expect((await refresh(urls.map(articleUrl => ({ ...candidate("x"), articleUrl: `${articleUrl}&utm_source=copy#x` })))).count).toBe(0);
   });
 
-  it("enforces capacity under 40 concurrent creates, with historical duplicates not consuming slots", async () => {
+  it("never caps a person's own adds under 40 concurrent creates, and duplicates do not add rows", async () => {
     const results = await Promise.allSettled(Array.from({ length: 40 }, (_, i) => storage.createInboxItem(scope, candidate(`concurrent/${i}`))));
-    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(10);
-    expect(results.filter(result => result.status === "rejected")).toHaveLength(30);
-    for (const result of results) if (result.status === "rejected") expect(result.reason).toBeInstanceOf(InboxCapacityError);
-    expect(await active()).toBe(10);
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(40);
+    expect(await active()).toBe(40);
     const existing = (await storage.getInboxItems(scope))[0];
     expect((await storage.createInboxItem(scope, { ...candidate("duplicate"), articleUrl: `${existing.articleUrl}?utm_source=new` })).id).toBe(existing.id);
-    expect(await active()).toBe(10);
+    expect(await active()).toBe(40);
   });
 
   it("serializes batch, manual create and reactivation under one lock", async () => {
@@ -316,8 +314,17 @@ describe("atomic inbox storage contract", () => {
     const work = [refresh(Array.from({ length: 20 }, (_, i) => candidate(`batch/${i}`))),
       ...saved.map(row => storage.updateInboxItem(scope, row.id, { status: "active" })),
       ...Array.from({ length: 10 }, (_, i) => storage.createInboxItem(scope, candidate(`manual/${i}`)))];
-    await Promise.allSettled(work);
-    expect(await active()).toBe(20);
+    const settled = await Promise.allSettled(work);
+    // Nothing fails: the batch appends one refresh window (10), every reactivation and manual create succeeds.
+    expect(settled.every(result => result.status === "fulfilled")).toBe(true);
+    expect(await active()).toBe(8 + 10 + 8 + 10);
+  });
+
+  it("restores a dismissed story (Undo / move back) even when far above the refresh window", async () => {
+    await seed(188);
+    const [dismissed] = await seed(1, "dismissed");
+    expect(await storage.updateInboxItem(scope, dismissed.id, { status: "active" })).toMatchObject({ id: dismissed.id, status: "active" });
+    expect(await active()).toBe(189);
   });
 
   it("serializes duplicate concurrent batches and same-canonical manual additions", async () => {
@@ -364,8 +371,10 @@ describe("atomic inbox storage contract", () => {
     await seed(510);
     const result = await refresh([candidate("new")], true);
     expect(result).toMatchObject({ outcome: "capacity", activeCount: 510, count: 0, replacedCount: 0 });
-    await expect(storage.createInboxItem(scope, candidate("manual"))).rejects.toBeInstanceOf(InboxCapacityError);
     expect(await active()).toBe(510);
+    // A person's own add is never blocked by the background window.
+    await storage.createInboxItem(scope, candidate("manual"));
+    expect(await active()).toBe(511);
   });
 
   it("rolls back dismissals, inserts, canonical backfill and receipt if any insert fails", async () => {
@@ -437,7 +446,36 @@ describe("atomic inbox storage contract", () => {
     await seed(10);
     await Promise.allSettled([storage.clearUserInboxItems(scope), refresh(Array.from({ length: 20 }, (_, i) => candidate(`batch/${i}`))),
       ...Array.from({ length: 30 }, (_, i) => storage.createInboxItem(scope, candidate(`manual/${i}`)))]);
-    expect(await active()).toBeLessThanOrEqual(20);
+    // Seeded 10 + at most one refresh window (10) + every manual add (30, never capped).
+    expect(await active()).toBeLessThanOrEqual(50);
+  });
+
+  describe("syndicated copies of one story", () => {
+    const release = "Spotlight Promotions: Delhi-Based Digital Marketing Agency Expands Services";
+    const copy = (host: string, extra: Partial<ReturnType<typeof candidate>> = {}) =>
+      ({ ...candidate(host), headline: release, source: host, articleUrl: `https://${host}/story`, ...extra });
+
+    it("admits one copy per refresh and none of a story the person dismissed", async () => {
+      const first = await refresh([copy("one.test"), copy("two.test"), copy("three.test")]);
+      expect(first.count).toBe(1);
+      await storage.updateInboxItem(scope, first.items[0].id, { status: "dismissed" });
+      const next = await refresh([copy("four.test"), { ...candidate("unrelated"), headline: "VIOOH expands programmatic DOOH across India this quarter" }]);
+      expect(next.items.map(item => item.headline)).toEqual(["VIOOH expands programmatic DOOH across India this quarter"]);
+    });
+
+    it("shows one copy in For you and none once a copy is saved, without deleting rows", async () => {
+      const rows = await ownerDb.insert(inboxItems).values(["a.test", "b.test", "c.test"].map(host => ({ ...scope, ...copy(host) }))).returning();
+      const listed = await storage.withoutStoryCopies(scope, await storage.getInboxItems(scope, { status: "active", order: "relevance" }));
+      expect(listed).toHaveLength(1);
+      await storage.updateInboxItem(scope, rows[0].id, { status: "saved" });
+      expect(await storage.withoutStoryCopies(scope, await storage.getInboxItems(scope, { status: "active", order: "relevance" }))).toHaveLength(0);
+      expect(await active()).toBe(2);
+    });
+
+    it("never shows paid-PR syndication hosts in For you", async () => {
+      await ownerDb.insert(inboxItems).values({ ...scope, ...copy("www.heraldglobe.com") });
+      expect(await storage.withoutStoryCopies(scope, await storage.getInboxItems(scope, { status: "active" }))).toEqual([]);
+    });
   });
 });
 
