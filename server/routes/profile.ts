@@ -33,6 +33,44 @@ const profilePatchSchema = z.object({
 });
 
 export function registerProfileRoutes(app: Express) {
+  app.get("/api/profile", requireDbUser, requirePermission("profile:read:own"), async (req, res) => {
+    try {
+      const { dbUser, tenant: scope } = authedOf(req);
+      const userId = dbUser.id;
+      
+      if (!userId) {
+        console.error("No user ID found in request");
+        return res.status(401).json({ message: "User not authenticated" });
+      }
+      
+      let profile = await storage.getUserProfile(scope);
+
+      profile ??= await storage.createUserProfile(scope, {
+          onboardingStatus: "pending",
+          publications: [],
+          keywords: [],
+          influencers: [],
+          companies: [],
+          });
+
+      const disabledPlatforms = new Set(
+        (await db.select({ key: platformIntegrations.key }).from(platformIntegrations).where(eq(platformIntegrations.enabled, false)))
+          .map((row) => row.key),
+      );
+      const safeEnabledPlatforms = filterEnabledPlatforms(profile.enabledPlatforms, disabledPlatforms);
+
+      if (safeEnabledPlatforms.length !== (profile.enabledPlatforms ?? []).length) {
+        profile = await storage.updateUserProfile(scope, { enabledPlatforms: safeEnabledPlatforms });
+      }
+
+      res.json({ ...profile, enabledPlatforms: safeEnabledPlatforms,
+        ...legacyNotificationView(await getEmailPreferences(userId)) });
+    } catch (error) {
+      console.error("Error fetching profile:", error);
+      res.status(500).json({ message: "Failed to fetch profile" });
+    }
+  });
+
   app.patch("/api/profile", requireDbUser, requirePermission("profile:write:own"), async (req, res) => {
     try {
       const { tenant: scope } = authedOf(req);
