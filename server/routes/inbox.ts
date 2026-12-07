@@ -1,5 +1,6 @@
 import type { Express } from "express";
 import { inboxRefreshRateLimit } from "../middlewares/rateLimit";
+import { requireArticleSourcing } from "../lib/article-sourcing";
 import { authedOf, requireDbUser } from "../middlewares/requireDbUser";
 import { requirePermission } from "../middlewares/requirePermission";
 import { engineRegistry } from "../services/engines/index.js";
@@ -104,7 +105,7 @@ export function registerInboxRoutes(app: Express) {
     }
   });
 
-  app.post("/api/inbox/refresh", requireDbUser, requirePermission("inbox:write:own"), inboxRefreshRateLimit, async (req, res) => {
+  app.post("/api/inbox/refresh", requireDbUser, requirePermission("inbox:write:own"), requireArticleSourcing, inboxRefreshRateLimit, async (req, res) => {
     try {
       const { dbUser, tenant: scope } = authedOf(req);
       const userId = dbUser.id;

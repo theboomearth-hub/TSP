@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { ArrowRight, Hash, Inbox, MessageSquareText, Newspaper, ShieldCheck } from "lucide-react";
+import { ArrowRight, Hash, Inbox, MessageSquareText, Newspaper, PenLine, ShieldCheck } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -41,6 +41,11 @@ interface QuickSetupProps {
   onOpenWorkspace: () => void;
   /** Pick every source, topic and person yourself instead. */
   onManual: () => void;
+  /**
+   * Pundit finds stories (article sourcing). Off: setup picks only the keywords the person writes about,
+   * searches no news, and opens Compose; there are no sources to choose.
+   */
+  sourcing?: boolean;
 }
 
 const MIN_FOCUS = 10;
@@ -54,19 +59,38 @@ const EXAMPLES = [
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const listed = (names: string[], max = 3) => names.length > max ? `${names.slice(0, max).join(", ")} +${names.length - max}` : names.join(", ");
 
+function readStep(state: QuickSetupState): SetupStep {
+  const { understanding } = state;
+  return { key: "read", label: "Understanding what you do", icon: MessageSquareText, ...(understanding
+    ? { state: "done", detail: [understanding.role, understanding.industry, understanding.region, understanding.audience ? `for ${understanding.audience}` : ""].filter(Boolean).join(" · ") }
+    : state.understandingSkipped ? { state: "done", detail: "Working from your own words" }
+      : state.status === "failed" ? { state: "error", detail: "Stopped" } : { state: "running", detail: "Reading your sentence…" }) };
+}
+
+/** Setup without article sourcing: understand the person, pick their keywords, then write. Each step follows a real event. */
+function writingSteps(state: QuickSetupState): SetupStep[] {
+  const saved = state.status === "saved";
+  const keywords = state.saved?.setup.keywords.map(entry => entry.keyword) ?? [];
+  const read = readStep(state);
+  const keywordsStep: SetupStep = { key: "keywords", label: "Choosing your keywords", icon: Hash, ...(saved
+    ? { state: "done", detail: keywords.length ? listed(keywords) : "Add your own anytime" }
+    : state.status === "failed" ? { state: "error", detail: "Your setup wasn't saved" }
+      : read.state === "done" && state.status === "running" ? { state: "running", detail: "Picking them from what you wrote…" }
+        : { state: "waiting", detail: "Next" }) };
+  const ready: SetupStep = { key: "ready", label: "Ready to write", icon: PenLine, ...(saved ? { state: "done", detail: "Opening Compose…" } : { state: "waiting", detail: "Last" }) };
+  return [read, keywordsStep, ready];
+}
+
 /** The four things setup really does, each ticked by its own event from the server or the refresh. */
 function setupSteps(state: QuickSetupState, stories: FirstStories | null): SetupStep[] {
   const failed = state.status === "failed";
   const asking = state.status === "question";
-  const { understanding, steps } = state;
+  const { steps } = state;
   const researching = !asking && state.phase === "researching";
   const settled = (step: keyof typeof steps) => steps[step].status === "done" || steps[step].status === "error";
   const picks = (step: keyof typeof steps) => steps[step].result?.picks ?? [];
 
-  const read: SetupStep = { key: "read", label: "Understanding what you do", icon: MessageSquareText, ...(understanding
-    ? { state: "done", detail: [understanding.role, understanding.industry, understanding.region, understanding.audience ? `for ${understanding.audience}` : ""].filter(Boolean).join(" · ") }
-    : state.understandingSkipped ? { state: "done", detail: "Working from your own words" }
-      : failed ? { state: "error", detail: "Stopped" } : { state: "running", detail: "Reading your sentence…" }) };
+  const read = readStep(state);
 
   const sources: SetupStep = { key: "sources", label: "Picking sources", icon: Newspaper, ...(!researching ? { state: "waiting", detail: "Next" }
     : steps.publications.status === "error" ? { state: "error", detail: "None this time. You can add your own later." }
@@ -98,7 +122,7 @@ function setupSteps(state: QuickSetupState, stories: FirstStories | null): Setup
 }
 
 /** One-click onboarding: one question (or the home page's sentence), then Pundit builds and saves the setup. */
-export function QuickSetup({ firstName, userIndustry, userCountry, resume, onSaved, firstStories, onOpenWorkspace, onManual }: Readonly<QuickSetupProps>) {
+export function QuickSetup({ firstName, userIndustry, userCountry, resume, onSaved, firstStories, onOpenWorkspace, onManual, sourcing = true }: Readonly<QuickSetupProps>) {
   // Shown from the first frame, so a visitor arriving with a sentence never sees the question flash.
   const [focus, setFocus] = useState(() => resume ? peekPendingFocus() ?? "" : "");
   const [draft, setDraft] = useState(focus);
@@ -171,7 +195,7 @@ export function QuickSetup({ firstName, userIndustry, userCountry, resume, onSav
   if (state.status === "idle" && !focus) {
     body = (
       <section aria-labelledby="quick-setup-title" className={cn(CARD, "p-6 sm:p-10", ENTER)}>
-        <p className="text-[0.9375rem] text-muted-foreground">Hi{firstName ? ` ${firstName}` : ""}, I'm Pundit. I'll set up your news feed.</p>
+        <p className="text-[0.9375rem] text-muted-foreground">Hi{firstName ? ` ${firstName}` : ""}, I'm Pundit. {sourcing ? "I'll set up your news feed." : "I'll set up your writing."}</p>
         <h1 id="quick-setup-title" className={cn(H1, "mt-2")}>What do you do?</h1>
         <p className={cn(LEAD, "mt-3")}>And who do you want to reach? One sentence is enough.</p>
         <form onSubmit={submit} data-app-tour="setup-ask" className="mt-8">
@@ -179,7 +203,7 @@ export function QuickSetup({ firstName, userIndustry, userCountry, resume, onSav
             placeholder="e.g. I lead growth at a B2B fintech in India, writing for CFOs and founders."
             onChange={event => setDraft(event.target.value)} onKeyDown={onKeyDown} className="resize-none px-4 py-3 text-base md:text-base" />
           <p id="quick-setup-hint" className={cn("mt-2", SMALL, tooShort && "text-foreground")}>
-            {tooShort ? "Add a little more. A full sentence helps Pundit find the right news." : "Include your role, your field and who you write for."}
+            {tooShort ? `Add a little more. A full sentence helps Pundit ${sourcing ? "find the right news" : "pick your keywords"}.` : "Include your role, your field and who you write for."}
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-x-1.5" role="group" aria-labelledby="quick-setup-examples">
             <span id="quick-setup-examples" className={cn("mr-1", SMALL)}>Or start from an example:</span>
@@ -194,7 +218,7 @@ export function QuickSetup({ firstName, userIndustry, userCountry, resume, onSav
             <Button type="submit" size="lg" className={PILL} data-app-tour="setup-build" disabled={trimmed.length < MIN_FOCUS}>
               Set me up <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Button>
-            <button type="button" onClick={onManual} className={QUIET_LINK}>I'd rather choose each source myself</button>
+            {sourcing && <button type="button" onClick={onManual} className={QUIET_LINK}>I'd rather choose each source myself</button>}
           </div>
         </form>
       </section>
@@ -205,8 +229,8 @@ export function QuickSetup({ firstName, userIndustry, userCountry, resume, onSav
     const latest = state.status === "running" ? state.feed.at(-1) : undefined;
     body = (
       <section aria-label="Pundit is setting you up" className={cn(CARD, "p-6 sm:p-10")}>
-        <h1 className={H1}>Setting up your feed</h1>
-        {state.status !== "failed" && <p className={cn(LEAD, "mt-3")}>Your workspace opens when your first stories are in.</p>}
+        <h1 className={H1}>{sourcing ? "Setting up your feed" : "Setting up your writing"}</h1>
+        {state.status !== "failed" && <p className={cn(LEAD, "mt-3")}>{sourcing ? "Your workspace opens when your first stories are in." : "Compose opens as soon as your keywords are picked."}</p>}
         <div className="mt-6 flex items-start gap-3 rounded-card bg-primary/5 px-4 py-3">
           <p className="min-w-0 flex-1 text-[0.9375rem] leading-relaxed [overflow-wrap:anywhere]">
             <span className="text-muted-foreground">Setting up from what you wrote: </span>“{focus}”
@@ -228,15 +252,15 @@ export function QuickSetup({ firstName, userIndustry, userCountry, resume, onSav
         )}
         {state.status === "failed" && (
           <div role="alert" className="mt-6 space-y-4 rounded-card bg-destructive-subtle p-5">
-            <p className="text-[0.9375rem]">{state.failure} Try again, change what you wrote, or choose your sources yourself.</p>
+            <p className="text-[0.9375rem]">{state.failure} {sourcing ? "Try again, change what you wrote, or choose your sources yourself." : "Try again, or change what you wrote."}</p>
             <div className="flex flex-wrap gap-2">
               <Button type="button" className={PILL_SM} onClick={retry}>Try again</Button>
-              <Button type="button" variant="outline" className={cn(PILL_SM, "bg-card")} onClick={onManual}>Set up manually</Button>
+              {sourcing && <Button type="button" variant="outline" className={cn(PILL_SM, "bg-card")} onClick={onManual}>Set up manually</Button>}
             </div>
           </div>
         )}
         <div data-app-tour="setup-build" className="mt-8">
-          <SetupSteps steps={setupSteps(state, firstStories)} />
+          <SetupSteps steps={sourcing ? setupSteps(state, firstStories) : writingSteps(state)} />
         </div>
         {/* What Pundit is doing right now: the only thing that moves while it works, and only when it changes. */}
         <p role="status" className={cn("mt-4 text-[0.9375rem] text-muted-foreground", state.status === "running" && "min-h-6")}>

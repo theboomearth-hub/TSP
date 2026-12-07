@@ -34,7 +34,7 @@ describe("GET /api/features", () => {
   it("evaluates opt-in flags for the session tenant, never a supplied tenant", async () => {
     isFeatureEnabled.mockResolvedValue(true);
     const { body, headers } = await getFeatures();
-    expect(body).toEqual({ linkedinInbox: true, allIntegrations: true });
+    expect(body).toEqual({ linkedinInbox: true, allIntegrations: true, articleSourcing: false });
     expect(isFeatureEnabled).toHaveBeenCalledWith("linkedin_inbox_ui", false, "feature-tenant");
     expect(isFeatureEnabled).toHaveBeenCalledWith("all_integrations_ui", false, "feature-tenant");
     expect(headers).toContainEqual(["Cache-Control", "no-store"]);
@@ -42,6 +42,15 @@ describe("GET /api/features", () => {
 
   it("keeps the existing experience when a flag cannot be evaluated", async () => {
     isFeatureEnabled.mockRejectedValue(new Error("database unavailable"));
-    expect((await getFeatures()).body).toEqual({ linkedinInbox: false, allIntegrations: false });
+    expect((await getFeatures()).body).toEqual({ linkedinInbox: false, allIntegrations: false, articleSourcing: false });
+  });
+
+  it("reports the server-wide article sourcing switch, off unless ARTICLE_SOURCING_ENABLED=true", async () => {
+    isFeatureEnabled.mockResolvedValue(false);
+    vi.stubEnv("ARTICLE_SOURCING_ENABLED", "true");
+    expect((await getFeatures()).body).toMatchObject({ articleSourcing: true });
+    vi.stubEnv("ARTICLE_SOURCING_ENABLED", "yes");
+    expect((await getFeatures()).body).toMatchObject({ articleSourcing: false });
+    vi.unstubAllEnvs();
   });
 });

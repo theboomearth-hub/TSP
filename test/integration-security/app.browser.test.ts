@@ -143,8 +143,9 @@ beforeEach(async () => {
     if (url.pathname === "/api/team/context") return reply({ tenantId: `tenant-${account}`, tenantName: "Personal workspace", tenantKind: "personal", role: "owner", memberships: [] });
     if (/\/api\/integrations\/[^/]+\/status/.test(url.pathname)) return reply({ connected: false });
     if (url.pathname === "/api/billing") return reply({ configured: false, plans: [], subscription: null, payments: [], paymentMethods: [] });
-    // Production defaults: classic layout, LinkedIn-only Integrations.
-    if (url.pathname === "/api/features") return reply(DISABLED_CLIENT_FEATURES);
+    // Production defaults: classic layout, LinkedIn-only Integrations. These journeys cover the story
+    // experience (Discover, its refresh), so article sourcing is on here.
+    if (url.pathname === "/api/features") return reply({ ...DISABLED_CLIENT_FEATURES, articleSourcing: true });
     errors.push(`Unmocked API: ${url.pathname}`);
     return reply({ message: "Unmocked API" }, 500);
   });

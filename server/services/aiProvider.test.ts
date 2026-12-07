@@ -181,6 +181,18 @@ describe("Claude-primary provider contract", () => {
     expect(retryJitter).not.toHaveBeenCalled();
   });
 
+  it("keeps writing through the fallback while a billing-blocked primary cools down, without calling the primary again", async () => {
+    vi.stubEnv("AI_PROVIDER", "gemini");
+    vi.stubEnv("AI_FALLBACK_PROVIDER", "openrouter");
+    http.mockResolvedValueOnce(errorResponse(403)).mockResolvedValueOnce(legacy()).mockResolvedValueOnce(legacy());
+    const first = await ai.generateTextWithMetadata("article");
+    const second = await ai.generateTextWithMetadata("another article");
+    expect([first.provider, first.fallbackUsed, second.provider, second.fallbackUsed]).toEqual(["openrouter", true, "openrouter", true]);
+    // Gemini once; then OpenRouter for both requests. The cooling-down primary is not contacted again.
+    expect(http).toHaveBeenCalledTimes(3);
+    expect(http.mock.calls.slice(1).every(([url]) => String(url).startsWith("https://provider.invalid/api/v1"))).toBe(true);
+  });
+
   it.each([408, 500, 502, 504, 529])("never retries or falls back after ambiguous HTTP %s", async status => {
     vi.useFakeTimers();
     vi.stubEnv("AI_FALLBACK_PROVIDER", "openrouter");

@@ -118,6 +118,8 @@ async function work(id: string) {
 }
 beforeEach(async () => {
   vi.resetAllMocks(); f.queues.clear();
+  // Refresh admission exists only with article sourcing on.
+  vi.stubEnv("ARTICLE_SOURCING_ENABLED", "true");
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -126,7 +128,7 @@ beforeEach(async () => {
   f.getRun.mockResolvedValue({ id: "run", userId: f.scope.userId, industry: "other" });
   initializeQueues(); await registerJobHandlers();
 });
-afterEach(async () => { await closeJobHandlers(); vi.restoreAllMocks(); vi.useRealTimers(); });
+afterEach(async () => { await closeJobHandlers(); vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllEnvs(); });
 
 describe("real routes, Bull job methods and worker with mocked infrastructure", () => {
   it("retries the same failed operation after customer-requested recovery", async () => {

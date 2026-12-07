@@ -24,6 +24,8 @@ describe.skipIf(process.env.WORKFLOW_DB_TESTS !== 'true' || process.env.WORKFLOW
     browser = await chromium.launch({ headless: true, args: ['--disable-background-networking', '--disable-component-update', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });
   });
   beforeEach(async () => {
+    // These journeys include the story refresh, which exists only with article sourcing on.
+    process.env.ARTICLE_SOURCING_ENABLED = 'true';
     a = await f.actor(); errors = []; mutations = [];
     context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
     await context.route('**/*', async route => {

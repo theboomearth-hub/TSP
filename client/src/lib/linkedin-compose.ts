@@ -2,6 +2,7 @@ import { ApiError, apiRequest } from "@/lib/queryClient";
 import { capturePublishingConsent } from "@shared/publishing-consent";
 import type { Draft } from "@shared/schema";
 import type { TopicShape } from "@shared/topic-stories";
+import { KEYWORD_LIMITS, keywordPostReady, keywordTitle, type KeywordPostInput, type WritingLength, type WritingShape } from "@shared/keyword-writing";
 import type { ToneValue } from "@shared/editorial";
 
 /** LinkedIn-only composer contract. Server publishing policy remains authoritative for every action. */
@@ -105,12 +106,28 @@ export interface ComposeSource { id: string; headline: string; source: string; a
 export interface ComposeTopic { topic: string; briefId: string; storyIds: string[]; storiesFound: number }
 
 /**
- * One LinkedIn post, no platform adaptation stage. A story, the ticked stories of a topic search, or,
- * when the search found nothing, the person's own view as an opinion post. A bare idea still needs
- * enough substance to write from.
+ * One LinkedIn post or article from a keyword and the person's own words: no story, link or search. The
+ * server builds the writer's input from these fields; a link in the detail is carried, never opened.
  */
-export function generationRequest(input: { source?: ComposeSource; topic?: ComposeTopic; angle: string; take: string; toneKey: string; shape?: TopicShape }):
+function keywordRequest(input: KeywordPostInput, toneKey: string, shape: WritingShape | undefined, format: WritingLength):
   { endpoint: string; body: Record<string, unknown> } | { error: string } {
+  const keywordPost = { keyword: input.keyword.trim(), thought: input.thought.trim(), detail: input.detail.trim() };
+  if (!keywordPostReady(keywordPost)) return { error: "Add a keyword, or your thought in a few words." };
+  if (keywordPost.keyword.length > KEYWORD_LIMITS.keyword) return { error: `Keep the keyword under ${KEYWORD_LIMITS.keyword} characters.` };
+  if (keywordPost.thought.length > KEYWORD_LIMITS.thought) return { error: `Keep your thought to one line (${KEYWORD_LIMITS.thought} characters).` };
+  if (keywordPost.detail.length > KEYWORD_LIMITS.detail) return { error: `Keep the detail under ${KEYWORD_LIMITS.detail.toLocaleString()} characters.` };
+  return { endpoint: "/api/instant-review/manual", body: { selectedPlatforms: ["linkedin"], tones: [toneKey], format, title: keywordTitle(keywordPost), content: "",
+    keywordPost, ...(shape && shape !== "post" && shape !== "roundup" ? { shape } : {}) } };
+}
+
+/**
+ * One LinkedIn post, no platform adaptation stage. A keyword with the person's own words; or, from a story
+ * or an older topic search, the story-based paths. A bare idea still needs enough substance to write from.
+ */
+export function generationRequest(input: { source?: ComposeSource; topic?: ComposeTopic; keyword?: KeywordPostInput; angle: string; take: string; toneKey: string;
+  shape?: TopicShape | WritingShape; format?: WritingLength }):
+  { endpoint: string; body: Record<string, unknown> } | { error: string } {
+  if (input.keyword && !input.source) return keywordRequest(input.keyword, input.toneKey, input.shape, input.format ?? "short-post");
   const context = [input.angle.trim() && `Angle: ${input.angle.trim()}`, input.take.trim() && `My take: ${input.take.trim()}`].filter(Boolean).join("\n");
   const common = { selectedPlatforms: ["linkedin"], tones: [input.toneKey], format: "short-post", ...(context ? { userContext: context.slice(0, 4000) } : {}) };
   if (input.source) return { endpoint: "/api/instant-review/selected", body: { ...common, url: input.source.articleUrl } };

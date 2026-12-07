@@ -59,6 +59,7 @@ beforeAll(async () => {
         window.__calls.push({ url, method, body });
         const byStatus = status => window.__records.filter(item => item.status === status);
         if (url === "/api/me") return json({ id: "user", firstName: "Reader", lastName: "One", email: "reader@test" });
+        if (url === "/api/features") return json({ linkedinInbox: true, allIntegrations: false, articleSourcing: window.__articleSourcing ?? true });
         if (url === "/api/profile" && method === "PATCH") {
           if (window.__failProfile) return new Response(JSON.stringify({ message: "Profile could not be saved." }), { status: 503, headers: { "Content-Type": "application/json" } });
           window.__profile = { ...window.__profile, ...body };
@@ -421,19 +422,21 @@ describe("LinkedIn composer and one-click posting", () => {
     await browserExpect(page.getByTestId("pending-post")).toHaveCount(0);
   });
 
-  it("composes from an idea with Help me write, blocking blank and over-limit posts", async () => {
+  it("composes from a thought with Help me write, blocking blank and over-limit posts", async () => {
     await mount();
     await page.getByTestId("button-inbox-compose").click();
     const window_ = page.getByTestId("compose-float");
     await browserExpect(window_).toBeVisible();
     await browserExpect(window_.getByTestId("button-compose-post")).toBeDisabled();
     await window_.getByTestId("button-help-me-write").click();
-    await browserExpect(window_.getByText("Describe your idea in at least 20 characters", { exact: false })).toBeVisible();
-    await window_.getByRole("textbox", { name: "Your take" }).fill("Most dashboards compare different definitions of success.");
+    await browserExpect(window_.getByText("Add a keyword, or your thought in a few words.")).toBeVisible();
+    expect(await calls("POST", /instant-review/)).toEqual([]);
+    await window_.getByRole("textbox", { name: "Your thought" }).fill("Most dashboards compare different definitions of success.");
     await window_.getByTestId("button-help-me-write").click();
     await browserExpect(window_.getByTestId("compose-body")).toHaveValue(/^Generated LinkedIn post/);
     const [generation] = await calls("POST", /instant-review\/manual$/);
-    expect(generation.body).toMatchObject({ selectedPlatforms: ["linkedin"], format: "short-post", tones: ["thoughtLeader"] });
+    expect(generation.body).toMatchObject({ selectedPlatforms: ["linkedin"], format: "short-post", tones: ["thoughtLeader"],
+      keywordPost: { keyword: "", thought: "Most dashboards compare different definitions of success.", detail: "" } });
     await window_.getByTestId("compose-body").fill("x".repeat(3001));
     await browserExpect(window_.getByTestId("button-compose-post")).toBeDisabled();
     await window_.getByRole("button", { name: "Restore previous text" }).count();
@@ -449,7 +452,7 @@ describe("Writing tones", () => {
     const options = page.getByRole("menuitemradio");
     await browserExpect(options).toHaveText(["Thought Leader", "Industry Insider", "Provocateur", "Data-Driven", "Storyteller", "Educator", "Conversational", "Executive Brief", "Balanced Analyst", "Optimist", "Witty"]);
     await page.getByRole("menuitemradio", { name: "Executive Brief" }).click();
-    await window_.getByRole("textbox", { name: "Your take" }).fill("Most dashboards compare different definitions of success.");
+    await window_.getByRole("textbox", { name: "Your thought" }).fill("Most dashboards compare different definitions of success.");
     await window_.getByTestId("button-help-me-write").click();
     await browserExpect(window_.getByTestId("compose-body")).toHaveValue(/^Generated LinkedIn post/);
     const [generation] = await calls("POST", /instant-review\/manual$/);
@@ -459,92 +462,62 @@ describe("Writing tones", () => {
   });
 });
 
-describe("Writing from a topic", () => {
-  const topicStory = (id: string, title: string, source: string, extra: object = {}) => ({ id, title, source, url: `https://${source.toLowerCase().replace(/\W/g, "")}.test/${id}`,
-    snippet: "", publishedAt: new Date().toISOString(), alsoCoveredBy: [], fullText: false, origin: "news", ...extra });
-  const stories = [
-    topicStory("s1", "Vistar launches programmatic DOOH marketplace in India", "Campaign", { alsoCoveredBy: [{ source: "Adgully", url: "https://adgully.test/v" }], fullText: true }),
-    topicStory("s2", "Agencies ask for shared DOOH measurement", "Exchange4Media", { origin: "discover" }),
-    topicStory("s3", "Programmatic DOOH spend rises", "Media4Growth"),
-    topicStory("s4", "Outdoor screens add audience data", "Mint"),
-  ];
+describe("Writing from a keyword", () => {
   const compose = () => page.getByTestId("compose-float");
-  async function searchTopic(topic: string, extra: object) {
+  async function openCompose(extra: object = {}) {
     await mount("/dashboard", { extra });
     await page.getByTestId("button-inbox-compose").click();
-    await compose().getByRole("textbox", { name: "Topic" }).fill(topic);
-    await compose().getByRole("textbox", { name: "Topic" }).press("Enter");
   }
 
-  it("finds related stories for a one-liner, writes from the ticked ones with an angle, and says what the post is based on", async () => {
-    await searchTopic("programmatic DOOH", { __topicStories: { "programmatic DOOH": stories }, __angles: [{ title: "Measurement is the real blocker", why: "", storyIds: ["s2"] }],
-      __writeWarnings: [{ code: "headlines_only", message: "Written from headlines" }] });
-    const related = compose().getByRole("region", { name: "Related stories" });
-    await browserExpect(related.getByRole("checkbox")).toHaveCount(4);
-    // Nothing is ticked for the person (user testing: an off-topic story was auto-ticked); every story says where it comes from.
-    await browserExpect(related.getByRole("checkbox", { name: /Vistar launches/ })).not.toBeChecked();
-    await browserExpect(related.getByRole("checkbox", { name: /Outdoor screens/ })).not.toBeChecked();
-    await browserExpect(related).toContainText("Tick the ones to write from");
-    await browserExpect(related).toContainText("Campaign");
-    await browserExpect(related).toContainText("+1 outlet · Full text");
-    await browserExpect(related).toContainText("In your Discover");
-    const [search] = await calls("POST", /\/api\/topics\/related$/);
-    expect(search.body).toEqual({ topic: "programmatic DOOH" });
-    // An angle idea fills the Angle line and ticks the story behind it.
-    await compose().getByRole("group", { name: "Angle ideas" }).getByRole("button", { name: "Measurement is the real blocker" }).click();
-    await browserExpect(compose().getByLabel("Angle", { exact: true })).toHaveValue("Measurement is the real blocker");
-    await browserExpect(related.getByRole("checkbox", { name: /Vistar launches/ })).not.toBeChecked();
-    await related.getByRole("checkbox", { name: /Programmatic DOOH spend/ }).check();
-    await compose().getByRole("button", { name: /^Post shape/ }).click();
-    await page.getByRole("menuitemradio", { name: "Roundup" }).click();
+  it("writes from the keyword alone, searches nothing, and says the post is the person's thought", async () => {
+    await openCompose({ __writeWarnings: [{ code: "keyword_only", message: "Your thought" }] });
+    await compose().getByRole("textbox", { name: "Keyword" }).fill("retail media");
     await compose().getByTestId("button-help-me-write").click();
-    await browserExpect(compose().getByTestId("compose-body")).toHaveValue("Generated LinkedIn post about programmatic DOOH");
+    await browserExpect(compose().getByTestId("compose-body")).toHaveValue("Generated LinkedIn post about retail media");
     const [generation] = await calls("POST", /instant-review\/manual$/);
-    expect(generation.body).toMatchObject({ title: "programmatic DOOH", content: "", shape: "roundup", userContext: "Angle: Measurement is the real blocker",
-      topicBrief: { id: "5d2c4b7e-1f0a-4c6b-9a8e-2b3c4d5e6f70", storyIds: ["s2", "s3"] } });
-    const writtenFrom = compose().getByTestId("compose-written-from");
-    await browserExpect(writtenFrom).toContainText("Written from headlines");
-    // Each source is named like the site's product pictures: "Source: <outlet>".
-    await browserExpect(writtenFrom.getByTestId("compose-source-chip")).toHaveText(["Source: Exchange4Media", "Source: Media4Growth"]);
+    expect(generation.body).toMatchObject({ selectedPlatforms: ["linkedin"], tones: ["thoughtLeader"], format: "short-post", title: "retail media", content: "",
+      keywordPost: { keyword: "retail media", thought: "", detail: "" } });
+    for (const field of ["url", "topicBrief", "opinionOnly", "userContext", "shape"]) expect(generation.body).not.toHaveProperty(field);
+    expect(await calls("POST", /\/api\/topics\//)).toEqual([]);
+    await browserExpect(compose().getByTestId("compose-written-from")).toContainText("Your thought");
+    await browserExpect(compose()).toContainText("Pundit added no outside facts.");
   });
 
-  it("writes a labelled opinion post when nothing related is found, after asking for the person's view", async () => {
-    await searchTopic("my unusual niche", { __writeWarnings: [{ code: "opinion_only", message: "Opinion" }] });
-    await browserExpect(compose()).toContainText("No recent stories on this topic");
+  it("writes an article in the chosen format from the keyword, thought and detail, and carries a link without opening it", async () => {
+    await openCompose();
+    await compose().getByRole("textbox", { name: "Keyword" }).fill("retail media");
+    await compose().getByRole("textbox", { name: "Your thought" }).fill("Measure incrementality, not clicks");
+    await compose().getByRole("textbox", { name: "Detail" }).fill("Our holdout write-up: https://example.com/holdouts");
+    await browserExpect(compose().getByTestId("compose-detail-link")).toContainText("Pundit doesn't open it");
+    await compose().getByRole("button", { name: /^Format/ }).click();
+    await browserExpect(page.getByRole("menuitemradio")).toHaveText(["Standard", "My take", "3 points", "Lesson"]);
+    await page.getByRole("menuitemradio", { name: "Lesson" }).click();
+    await compose().getByRole("radiogroup", { name: "Length" }).getByRole("radio", { name: "Article" }).click();
     await compose().getByTestId("button-help-me-write").click();
-    await browserExpect(compose()).toContainText("Add your view in a sentence or two to write an opinion post.");
-    expect(await calls("POST", /instant-review/)).toEqual([]);
-    await compose().getByRole("textbox", { name: "Your take" }).fill("Small teams should share one measurement standard.");
-    await compose().getByTestId("button-help-me-write").click();
-    await browserExpect(compose().getByTestId("compose-written-from")).toContainText("Opinion, no sources");
+    await browserExpect(compose().getByTestId("compose-body")).toHaveValue("Generated LinkedIn post about retail media");
     const [generation] = await calls("POST", /instant-review\/manual$/);
-    expect(generation.body).toMatchObject({ title: "my unusual niche", opinionOnly: true, sourceLabel: "Your view", content: "my unusual niche\n\nSmall teams should share one measurement standard." });
-    expect(generation.body).not.toHaveProperty("topicBrief");
+    expect(generation.body).toMatchObject({ format: "article", shape: "lesson", title: "retail media",
+      keywordPost: { keyword: "retail media", thought: "Measure incrementality, not clicks", detail: "Our holdout write-up: https://example.com/holdouts" } });
   });
 
-  it("keeps a story in the Shortlist only when asked", async () => {
-    await searchTopic("programmatic DOOH", { __topicStories: { "programmatic DOOH": stories } });
-    const related = compose().getByRole("region", { name: "Related stories" });
-    await browserExpect(related.getByRole("checkbox")).toHaveCount(4);
-    expect(await calls("POST", /\/api\/search\/news\/save$/)).toEqual([]);
-    await related.getByRole("button", { name: "Save to Shortlist: Programmatic DOOH spend rises" }).click();
-    await browserExpect(related.getByRole("button", { name: "Saved to Shortlist: Programmatic DOOH spend rises" })).toBeDisabled();
-    const [save] = await calls("POST", /\/api\/search\/news\/save$/);
-    expect(save.body).toMatchObject({ url: "https://media4growth.test/s3", title: "Programmatic DOOH spend rises", source: "Media4Growth" });
-  });
-
-  it("suggests recent topics and Labels, searches as soon as the person pauses typing, and writes about a Label from the menu", async () => {
-    await mount("/dashboard", { extra: { __recentTopics: ["Retail media in India"], __topicStories: { "Retail media": stories.slice(0, 2), "retail media agencies": stories.slice(2) } } });
-    await page.getByTestId("button-inbox-compose").click();
-    const suggestions = compose().getByRole("group", { name: "Topic suggestions" });
+  it("suggests the person's keywords, and Write about a Label or a moment starts a keyword post without searching", async () => {
+    await openCompose({ __recentTopics: ["Retail media in India"] });
+    const suggestions = compose().getByRole("group", { name: "Keyword suggestions" });
     await browserExpect(suggestions.getByRole("button")).toHaveText(["Retail media in India", "Retail media"]);
-    await compose().getByRole("textbox", { name: "Topic" }).fill("retail media agencies");
-    await browserExpect(compose().getByRole("region", { name: "Related stories" }).getByRole("checkbox")).toHaveCount(2, { timeout: 5000 });
+    await suggestions.getByRole("button", { name: "Retail media", exact: true }).click();
+    await browserExpect(compose().getByRole("textbox", { name: "Keyword" })).toHaveValue("Retail media");
     await compose().getByRole("button", { name: "Save and close" }).click();
     await openTopics();
     await page.getByRole("button", { name: "Write about Retail media" }).click();
-    await browserExpect(compose().getByRole("textbox", { name: "Topic" })).toHaveValue("Retail media");
-    await browserExpect(compose().getByRole("region", { name: "Related stories" }).getByRole("checkbox")).toHaveCount(2);
+    await browserExpect(compose().getByRole("textbox", { name: "Keyword" })).toHaveValue("Retail media");
+    expect(await calls("POST", /\/api\/topics\//)).toEqual([]);
+  });
+
+  it("asks before closing a thought that has no post text yet", async () => {
+    await openCompose();
+    await compose().getByRole("textbox", { name: "Your thought" }).fill("Hiring is a sales job");
+    await compose().getByRole("button", { name: "Save and close" }).click();
+    await browserExpect(compose().getByTestId("compose-confirm-close")).toContainText("Your thought isn't saved yet");
   });
 });
 
@@ -657,7 +630,7 @@ describe("Snooze, mark unread and Notes", () => {
     expect(await calls("POST", /\/read$/)).toEqual([]);
   });
 
-  it("saves notes and adds them to the open draft or Your take, with Undo on delete", async () => {
+  it("saves notes and adds them to the open draft or Your thought, with Undo on delete", async () => {
     await mount("/dashboard", { extra: { __notes: [{ id: "n0", text: "We cut CAC 18% by pausing broad match.", createdAt: hoursAgo(2), updatedAt: hoursAgo(2) }] } });
     await page.getByTestId("button-inbox-compose").click();
     const window_ = page.getByTestId("compose-float");
@@ -666,8 +639,8 @@ describe("Snooze, mark unread and Notes", () => {
     await page.getByTestId("button-insert-note-n0").click();
     await browserExpect(window_.getByTestId("compose-body")).toHaveValue("Intro line\n\nWe cut CAC 18% by pausing broad match.");
     expect(await lastToast()).toBe("Added to your draft");
-    await page.getByTestId("note-n0").getByRole("button", { name: "Use as take" }).click();
-    await browserExpect(window_.getByRole("textbox", { name: "Your take" })).toHaveValue("We cut CAC 18% by pausing broad match.");
+    await page.getByTestId("note-n0").getByRole("button", { name: "Use as thought" }).click();
+    await browserExpect(window_.getByRole("textbox", { name: "Your thought" })).toHaveValue("We cut CAC 18% by pausing broad match.");
 
     await page.getByTestId("input-new-note").fill("Clients ask for incrementality first.");
     await page.getByTestId("button-save-note").click();
@@ -1284,4 +1257,26 @@ describe("Accessibility (axe, WCAG 2.1 AA)", () => {
     if (violations.length) found.reading = violations;
     expect(found).toEqual({});
   }, 30_000);
+});
+
+describe("without article sourcing", () => {
+  const refreshCalls = () => page.evaluate(() => (window as any).__calls.filter((call: { url: string }) => call.url.startsWith("/api/inbox/refresh")));
+
+  it("offers no story search, and points an empty For you at writing", async () => {
+    await mount("/dashboard", { records: [], extra: { __articleSourcing: false } });
+    await browserExpect(page.getByRole("heading", { name: "Write your first post" })).toBeVisible();
+    await browserExpect(page.getByTestId("button-refresh-inbox")).toHaveCount(0);
+    await browserExpect(page.getByRole("button", { name: "Find new stories" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Write a post" }).click();
+    await browserExpect(page.getByRole("textbox", { name: "Keyword" })).toBeVisible();
+    expect(await refreshCalls()).toEqual([]);
+    expect(await axeViolations(page)).toEqual([]);
+  });
+
+  it("opens Compose when setup sends a new writer here, then clears the link", async () => {
+    await mount("/dashboard?compose=1", { records: [], extra: { __articleSourcing: false } });
+    await browserExpect(page.getByRole("textbox", { name: "Keyword" })).toBeVisible();
+    await browserExpect.poll(() => page.evaluate(() => window.location.search)).toBe("");
+    await browserExpect(page.getByRole("dialog", { name: /^Compose/ })).toHaveCount(1);
+  });
 });

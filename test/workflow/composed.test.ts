@@ -12,7 +12,7 @@ describe.skipIf(process.env.WORKFLOW_DB_TESTS !== 'true')('roadmap28 authenticat
   let f: WorkflowFixture;
   let a: Actor;
   beforeAll(async () => { f = await createWorkflowFixture(); }, 30000);
-  beforeEach(async () => { process.env.PUBLISHING_MODE = 'sandbox'; a = await f.actor(); });
+  beforeEach(async () => { process.env.PUBLISHING_MODE = 'sandbox'; process.env.ARTICLE_SOURCING_ENABLED = 'true'; a = await f.actor(); });
   afterEach(async () => {
     await f.control.pause();
     expect(f.blocked, 'No unmocked provider may attempt outbound traffic').toEqual([]);

@@ -18,6 +18,7 @@ import type { TenantScope } from "../storage";
 import { findTopicStory, getTopicBrief, markTopicBriefUsed } from "../repositories/topicBriefs";
 import { topicStoryArticles } from "./topicStories";
 import { TOPIC_LIMITS } from "@shared/topic-stories";
+import { detailLink, KEYWORD_LIMITS, keywordPassages, keywordPostReady, keywordTitle, type KeywordPostInput } from "@shared/keyword-writing";
 import { TopicBriefUnavailableError } from "./topicBriefError";
 export { TopicBriefUnavailableError } from "./topicBriefError";
 
@@ -108,7 +109,17 @@ export const manualReviewSchema = z.object({
   }).strict().optional(),
   /** No related stories: write the person's view of the topic, with no factual claims. */
   opinionOnly: z.literal(true).optional(),
+  /** Write from a keyword and the person's own words only; the server builds the writer's input from these. */
+  keywordPost: z.object({
+    keyword: z.string().trim().max(KEYWORD_LIMITS.keyword).default(""),
+    thought: z.string().trim().max(KEYWORD_LIMITS.thought).default(""),
+    detail: z.string().trim().max(KEYWORD_LIMITS.detail).default(""),
+  }).strict().refine(keywordPostReady).optional(),
 }).refine(validSelection).refine(input => {
+  // A roundup needs stories; a lesson is written from the person's own words.
+  if (input.shape === "roundup" && input.keywordPost) return false;
+  if (input.shape === "lesson" && !input.keywordPost) return false;
+  if (input.keywordPost) return !input.topicBrief && !input.sourceUrls && !input.opinionOnly && !input.sourceUrl;
   if (input.topicBrief) return !input.sourceUrls && !input.opinionOnly;
   if (input.sourceUrls) return input.stage === "main" && !input.opinionOnly;
   return input.content.length >= 20 && input.content.length <= (input.stage === "main" ? 24_000 : 20_000);
@@ -238,6 +249,18 @@ async function readTopicBrief(request: { id: string; storyIds: string[] }, scope
   return { ...combined, contentMetadata: { ...combined.contentMetadata, topic: true } };
 }
 
+/**
+ * A keyword post as one writer input: only the person's own words, never a fetched page. A link in the
+ * detail becomes the post's one link; it is carried, not opened.
+ */
+function keywordArticle(input: KeywordPostInput) {
+  const content = keywordPassages(input);
+  return {
+    title: keywordTitle(input), content, source: "Your thought", url: detailLink(input.detail) ?? "",
+    contentMetadata: { extractionMethod: "manual" as const, originalLength: content.length, retainedLength: content.length, truncated: false, keyword: true },
+  };
+}
+
 /** Same source fetch, evidence pipeline, and response contract for both transports. */
 export async function executeEditorialRequest(prepared: PreparedEditorialRequest, signal: AbortSignal, onPlatformComplete?: EditorialOptions["onPlatformComplete"], timeoutMs?: number, context: EditorialExecutionContext = {}) {
   signal.throwIfAborted();
@@ -248,7 +271,8 @@ export async function executeEditorialRequest(prepared: PreparedEditorialRequest
   const { input, options } = prepared;
   const article = "url" in input ? await readArticle(input.url, signal, options.voiceScope)
     : input.topicBrief ? { ...await readTopicBrief(input.topicBrief, options.voiceScope), title: input.title }
-    : input.sourceUrls ? { ...await readSelectedArticles(input.sourceUrls, prepared, signal), title: input.title } : {
+    : input.sourceUrls ? { ...await readSelectedArticles(input.sourceUrls, prepared, signal), title: input.title }
+    : input.keywordPost ? keywordArticle(input.keywordPost) : {
     title: input.title, content: input.content, source: input.sourceLabel ?? "Your draft", url: input.sourceUrl ?? "",
     contentMetadata: { extractionMethod: "manual" as const, originalLength: input.content.length, retainedLength: input.content.length, truncated: false,
       ...(input.opinionOnly ? { opinion: true } : {}) },

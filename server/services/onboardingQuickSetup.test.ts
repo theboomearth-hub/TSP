@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { generateText, fetchNewsHeadlines } = vi.hoisted(() => ({ generateText: vi.fn(), fetchNewsHeadlines: vi.fn() }));
 vi.mock("../lib/redis", () => ({ redis: undefined }));
@@ -40,7 +40,10 @@ beforeEach(() => {
   });
   fetchNewsHeadlines.mockImplementation(async (query: string) => news[query] ?? []);
   save.mockResolvedValue({});
+  // These cases cover setup with article sourcing on; "without article sourcing" below covers the default.
+  vi.stubEnv("ARTICLE_SOURCING_ENABLED", "true");
 });
+afterEach(() => vi.unstubAllEnvs());
 
 async function run(request: Partial<QuickSetupRequest> = {}, extra: Partial<typeof actor> & { industry?: string | null } = {}) {
   const events: QuickSetupEvent[] = [];
@@ -132,6 +135,37 @@ describe("one-click setup", () => {
   it("rejects a focus too short to search", async () => {
     await expect(run({ focusDescription: "SRE" })).rejects.toThrow();
     expect(generateText).not.toHaveBeenCalled();
+  });
+});
+
+describe("one-click setup without article sourcing (the default)", () => {
+  beforeEach(() => vi.stubEnv("ARTICLE_SOURCING_ENABLED", ""));
+
+  it("reads the sentence and saves its focus areas as keywords, with no news search, sources or people", async () => {
+    const events = await run();
+    expect(prompts()).toEqual(["UNDERSTAND"]);
+    expect(fetchNewsHeadlines).not.toHaveBeenCalled();
+    expect(events.some(event => event.type === "result")).toBe(false);
+    const setup = save.mock.calls[0][2];
+    expect(setup).toMatchObject({ publications: [], influencers: [], companies: [],
+      keywords: [{ keyword: "Programmatic DOOH", weight: 0.7 }, { keyword: "OOH measurement", weight: 0.7 }] });
+    // Keywords from the person's own focus are the plan here, not a degraded fallback.
+    expect(events.at(-2)).toEqual({ type: "saved", setup, degraded: false });
+  });
+
+  it("still asks its one question for a vague focus", async () => {
+    generateText.mockImplementation(async () => JSON.stringify({ ...understanding, question: { text: "Who do you write for?", options: ["Agencies", "Brands"] } }));
+    const events = await run();
+    expect(events.map(event => event.type)).toEqual(["progress", "understanding", "question", "done"]);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("saves keywords from the person's own words when the AI is down, and says so", async () => {
+    generateText.mockRejectedValue(new AIGenerationError("ai_unavailable"));
+    const events = await run();
+    expect(fetchNewsHeadlines).not.toHaveBeenCalled();
+    expect(save.mock.calls[0][2].keywords.length).toBeGreaterThan(0);
+    expect(events.at(-2)).toMatchObject({ type: "saved", degraded: true });
   });
 });
 

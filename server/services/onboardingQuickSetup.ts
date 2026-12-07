@@ -8,6 +8,7 @@ import { key, short, withOneRetry } from "./onboardingShared";
 import { phrasesFromFocus, researchAllSteps, type ResearchStep, type StepResponse } from "./onboardingSuggestions";
 import { understandFocus, type Understanding } from "./onboardingUnderstanding";
 import { getAIErrorResponse } from "./openRouter";
+import { articleSourcingEnabled } from "../lib/article-sourcing";
 
 /**
  * One-click onboarding: read what the user does, ask one question only when that is too vague
@@ -121,7 +122,11 @@ export async function runQuickSetup(input: QuickSetupRequest, actor: QuickSetupA
     }
   }
 
-  const results = await researchAllSteps({
+  // Article sourcing off: no news search and no sources or people. The person's keywords come from the focus
+  // areas Pundit just read from their sentence (or their own words), which is all keyword writing needs.
+  const sourcing = articleSourcingEnabled();
+  if (!sourcing) emit({ type: "progress", step: null, message: "Choosing your keywords from what you wrote…" });
+  const results = !sourcing ? {} : await researchAllSteps({
     focusDescription: request.focusDescription,
     ...(request.industry ? { industry: request.industry } : {}),
     ...(request.searchEdition ? { searchEdition: request.searchEdition } : {}),
@@ -137,7 +142,8 @@ export async function runQuickSetup(input: QuickSetupRequest, actor: QuickSetupA
 
   const researched = setupFromResearch(request.focusDescription, results, understanding, actor.industry);
   const setup = request.searchEdition ? { ...researched.setup, searchEdition: request.searchEdition } : researched.setup;
-  const { fallback } = researched;
+  // Without sourcing, keywords from the person's own focus are the plan, not a fallback.
+  const fallback = sourcing && researched.fallback;
   signal.throwIfAborted();
   emit({ type: "progress", step: null, message: "Saving your setup…" });
   try {

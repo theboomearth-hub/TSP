@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, apiRequest } from "@/lib/queryClient";
+import { articleSourcingOff } from "@/hooks/use-client-features";
 import { inboxRefreshMessage, type InboxRefreshOutcome } from "@shared/inbox-refresh";
 
 export interface RefreshJobState {
@@ -113,6 +114,8 @@ export function useInboxRefreshJob() {
   });
 
   const startRefresh = async () => {
+    // With article sourcing off there are no stories to find: starting a refresh does nothing.
+    if (articleSourcingOff(client)) return;
     const current = client.getQueryData<RefreshJobState>(INBOX_REFRESH_JOB_KEY) ?? emptyState;
     if (isRefreshJobRunning(current) || current.status === "unavailable") return;
     // Reuse an operation only when admission itself failed without a job ID.

@@ -11,6 +11,7 @@ import type { OnboardingData } from "@/lib/onboarding-choices";
 import { track } from "@/lib/analytics-consent";
 import { useAppTourReporter } from "@/components/app-tour";
 import { forgetPendingFocus } from "@/lib/pending-focus";
+import { useArticleSourcing } from "@/hooks/use-client-features";
 
 interface User {
   id: string;
@@ -49,6 +50,8 @@ export default function OnboardingPage({ onSetupSaved, onSetupDone }: Readonly<O
   // Pundit sets everything up from one answer; "choose myself" opens the step-by-step workspace.
   const [flow, setFlow] = useState<"quick" | "manual">("quick");
   const refresh = useInboxRefreshJob();
+  // Off: setup picks keywords only, starts no story search and opens Compose.
+  const sourcing = useArticleSourcing();
   // Quick setup saved: whether its first refresh started, and whether part of it came from the user's words.
   const [quickSaved, setQuickSaved] = useState<{ searching: boolean; degraded: boolean } | null>(null);
 
@@ -74,7 +77,7 @@ export default function OnboardingPage({ onSetupSaved, onSetupDone }: Readonly<O
     reportTour?.("setup-saved");
     track("onboarding_complete", { flow });
     // The refresh runs server-side; the workspace shows its progress. Nothing to search: skip.
-    const searching = Boolean(data.keywords.length || data.publications.length || data.influencers.length || data.companies.length);
+    const searching = sourcing && Boolean(data.keywords.length || data.publications.length || data.influencers.length || data.companies.length);
     if (searching) void refresh.startRefresh();
     return searching;
   };
@@ -91,6 +94,14 @@ export default function OnboardingPage({ onSetupSaved, onSetupDone }: Readonly<O
   const openWorkspace = (stories: FirstStories | null = firstStories) => {
     if (opened.current) return;
     opened.current = true;
+    if (!sourcing) {
+      toast({
+        title: "You're set up",
+        description: quickSaved?.degraded ? "Some keywords came straight from your words. Change them anytime in Settings." : "Pick a keyword and write your first post.",
+      });
+      leave("/dashboard?compose=1");
+      return;
+    }
     const found = stories?.status === "found" ? stories.found : 0;
     toast({
       title: "Your feed is set up",
@@ -151,6 +162,7 @@ export default function OnboardingPage({ onSetupSaved, onSetupDone }: Readonly<O
         firstStories={firstStories}
         onOpenWorkspace={() => openWorkspace()}
         onManual={() => setFlow("manual")}
+        sourcing={sourcing}
       />
     );
   }

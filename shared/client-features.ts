@@ -9,8 +9,13 @@ export const CLIENT_FEATURE_FLAGS = {
 export const OFFERED_INTEGRATIONS: readonly string[] = ["linkedin"];
 
 export type ClientFeatureName = keyof typeof CLIENT_FEATURE_FLAGS;
-export type ClientFeatures = Record<ClientFeatureName, boolean>;
+/**
+ * Tenant flags, plus `articleSourcing`: a server-wide switch (ARTICLE_SOURCING_ENABLED) for feeds, news search
+ * and the story inbox. Off, setup asks only what the person writes about and the workspace starts no story search.
+ */
+export type ClientFeatures = Record<ClientFeatureName, boolean> & { articleSourcing: boolean };
 
-export const DISABLED_CLIENT_FEATURES: ClientFeatures = Object.fromEntries(
-  Object.keys(CLIENT_FEATURE_FLAGS).map(name => [name, false]),
-) as ClientFeatures;
+export const DISABLED_CLIENT_FEATURES: ClientFeatures = {
+  ...Object.fromEntries(Object.keys(CLIENT_FEATURE_FLAGS).map(name => [name, false])) as Record<ClientFeatureName, boolean>,
+  articleSourcing: false,
+};

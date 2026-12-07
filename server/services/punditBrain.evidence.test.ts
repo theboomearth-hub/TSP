@@ -413,6 +413,51 @@ describe("safe writer-attempt diagnostics", () => {
     expect(JSON.stringify(warn.mock.calls)).not.toMatch(/PRIVATE_MISSING_SPAN|p99|Attribution text|supplied excerpt IDs/);
   });
 
+  it("repairs a keyword post that invents an outcome, telling the writer exactly what to remove", async () => {
+    const summary = "Topic: cash-flow forecasting\nFrom the author's own work: We moved 40 finance teams to weekly forecasts";
+    const keywordPost = { headline: "cash-flow forecasting", summary, source: "Your thought", articleUrl: "",
+      contentMetadata: { extractionMethod: "manual" as const, originalLength: summary.length, retainedLength: summary.length, truncated: false, keyword: true } };
+    provider
+      .mockResolvedValueOnce(segmentReply([{ text: "We moved 40 finance teams to weekly forecasts. Teams became more agile.", excerptIds: ["p2"] }]))
+      .mockResolvedValueOnce(segmentReply([{ text: "We moved 40 finance teams to weekly forecasts. A weekly view shows trouble early.", excerptIds: ["p2"] }]));
+    const result = await generatePostContentDetailed(keywordPost, "linkedin", "professional");
+    expect(result.content).toBe("We moved 40 finance teams to weekly forecasts. A weekly view shows trouble early.");
+    expect(diagnostics().map(record => record.validationReasons)).toEqual([["unsupported_claim"]]);
+    expect(provider.mock.calls[1][0]).toContain("Remove every result, outcome, reaction and number the author did not give");
+  });
+
+  describe("a keyword article that comes back too short", () => {
+    const summary = "Topic: cash-flow forecasting\nThe author's point: CFOs trust a 13-week cash forecast more than any dashboard.";
+    const keywordPost = { headline: "cash-flow forecasting", summary, source: "Your thought", articleUrl: "",
+      contentMetadata: { extractionMethod: "manual" as const, originalLength: summary.length, retainedLength: summary.length, truncated: false, keyword: true } };
+    const short = "CFOs trust a 13-week cash forecast more than any dashboard. A forecast shows timing, not just totals.";
+    const sentence = "A weekly view helps a finance team see a shortfall while there is still time to act on it.";
+    const long = [short, ...Array.from({ length: 16 }, () => sentence)].join(" ");
+    const reply = (text: string) => segmentReply([{ text, excerptIds: ["p2"] }]);
+
+    it("is developed once, and the longer valid version is kept", async () => {
+      provider.mockResolvedValueOnce(reply(short)).mockResolvedValueOnce(reply(long));
+      const result = await generatePostContentDetailed(keywordPost, "linkedin", "professional", { format: "article" });
+      expect(result.content).toBe(long);
+      expect(provider).toHaveBeenCalledTimes(2);
+      expect(provider.mock.calls[1][0]).toContain("write 300 to 450 words");
+      expect(result.generation.attempts).toHaveLength(2);
+    });
+
+    it("keeps the valid short draft when the longer version breaks a rule, or the second call fails", async () => {
+      provider.mockResolvedValueOnce(reply(short)).mockResolvedValueOnce(reply(`${long} The results were telling.`));
+      expect((await generatePostContentDetailed(keywordPost, "linkedin", "professional", { format: "article" })).content).toBe(short);
+      provider.mockReset().mockResolvedValueOnce(reply(short)).mockRejectedValueOnce(new Error("provider down"));
+      expect((await generatePostContentDetailed(keywordPost, "linkedin", "professional", { format: "article" })).content).toBe(short);
+    });
+
+    it("leaves a short post alone: only an article has a length to reach", async () => {
+      provider.mockResolvedValueOnce(reply(short));
+      expect((await generatePostContentDetailed(keywordPost, "linkedin", "professional")).content).toBe(short);
+      expect(provider).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("does not loosen the personal experience guard for source-attributed team guidance", async () => {
     const content = "Research Desk says our team should record a rollback plan.";
     provider.mockResolvedValue(reply(content, [{ text: content, excerptIds: ["p1"] }]));

@@ -20,6 +20,7 @@ import { CalibrationDialog } from "@/components/inbox/calibration-dialog";
 import type { ComposeSource } from "@/lib/linkedin-compose";
 import { useInboxShell } from "@/components/inbox/inbox-shell";
 import { refreshJobMessage, useInboxRefreshJob } from "@/hooks/use-inbox-refresh-job";
+import { useArticleSourcing } from "@/hooks/use-client-features";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { articleDateLabel } from "@/lib/article-date-label";
 import { relevanceSummary } from "@/lib/relevance-summary";
@@ -38,6 +39,9 @@ import type { PersonalTrend } from "@shared/article-quality";
 import { trackInbox } from "@/lib/inbox-analytics";
 
 /** Empty states that don't repeat the folder's banner (user testing): six-word headline, one short line. */
+/** Article sourcing off: no stories arrive, so the empty "For you" points straight at writing. */
+const WRITE_FIRST_EMPTY = { title: "Write your first post", body: "Pick a keyword and add your thought. Pundit drafts it, and nothing posts until you approve it.", vignette: "caught-up" as Vignette };
+
 const FOLDER_EMPTY: Record<StoryFolder, { title: string; body: string; vignette: Vignette }> = {
   inbox: { title: "You’re all caught up", body: "Find new stories from your sources, or write about any topic.", vignette: "caught-up" },
   shortlist: { title: "Your Shortlist is empty", body: "Star a story to keep it here for later.", vignette: "shortlist" },
@@ -110,6 +114,15 @@ function StoryFolderView({ folder, tab, label }: Readonly<{ folder: StoryFolder;
   const visit = useQuery(recordVisitQuery(signedIn));
   const trends = useQuery<PersonalTrend[]>({ queryKey: ["/api/trends"], enabled: signedIn && showSignals });
   const refresh = useInboxRefreshJob();
+  const sourcing = useArticleSourcing(signedIn);
+  // Setup sends a new writer straight to Compose (?compose=1); the link is cleared once it opens.
+  const composeRequested = new URLSearchParams(useSearch()).get("compose") === "1";
+  useEffect(() => {
+    if (!composeRequested) return;
+    composer.openBlank();
+    navigate(inboxHref({ folder, tab }), { replace: true });
+    // Runs once per request: the composer and the route stay the same for this view.
+  }, [composeRequested]);
   const newSince = visit.data ? visit.data.previousVisitAt ?? visit.data.currentVisitAt : null;
 
   const [locallyRead, setLocallyRead] = useState<ReadonlySet<string>>(() => new Set());
@@ -400,7 +413,7 @@ function StoryFolderView({ folder, tab, label }: Readonly<{ folder: StoryFolder;
             {snoozedFolder && <Button variant="ghost" size="icon" aria-label="Unsnooze selected" onClick={() => unsnooze(checkedIds)}><AlarmClock className="h-4 w-4" aria-hidden="true" /></Button>}
             <Button variant="ghost" size="icon" aria-label="Mark selected as unread" onClick={() => void markUnread(checkedIds)}><Mail className="h-4 w-4" aria-hidden="true" /></Button>
             <span className="ml-1 text-xs text-muted-foreground">{checkedIds.length} selected</span>
-          </> : folder === "inbox" && <Button variant="ghost" size="icon" aria-label={refreshing ? "Finding new stories" : "Find new stories"} title="Find new stories"
+          </> : folder === "inbox" && sourcing && <Button variant="ghost" size="icon" aria-label={refreshing ? "Finding new stories" : "Find new stories"} title="Find new stories"
               onClick={() => void refresh.startRefresh()} disabled={refreshing || refresh.status === "unavailable"} data-testid="button-refresh-inbox">
               <RefreshCw className={cn("h-4 w-4", refreshing && "motion-safe:animate-spin")} aria-hidden="true" />
             </Button>}
@@ -491,6 +504,8 @@ function StoryFolderView({ folder, tab, label }: Readonly<{ folder: StoryFolder;
               {showFirstRun && <SkeletonStoryRows key={rows.length} count={Math.max(1, 3 - rows.length)} />}
             </>
             : query || label ? <WorkspaceEmptyState vignette="search" title="Nothing here" body="Try another search or topic." />
+            : folder === "inbox" && !sourcing ? <WorkspaceEmptyState vignette={WRITE_FIRST_EMPTY.vignette} title={WRITE_FIRST_EMPTY.title} body={WRITE_FIRST_EMPTY.body} testId="empty-inbox"
+                action={<Button className={PILL_ACTION} onClick={() => composer.openBlank()}>Write a post</Button>} />
             : <WorkspaceEmptyState vignette={FOLDER_EMPTY[folder].vignette} title={FOLDER_EMPTY[folder].title} body={FOLDER_EMPTY[folder].body} testId={`empty-${folder}`}
                 action={folder === "inbox"
                   ? <Button className={PILL_ACTION} onClick={() => void refresh.startRefresh()} disabled={refreshing}>{refreshing ? "Finding stories…" : "Find new stories"}</Button>

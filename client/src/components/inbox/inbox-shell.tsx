@@ -432,7 +432,7 @@ function NotesPanel() {
   });
   const insert = (note: UserNote, into: "body" | "take") => {
     const where = composer.insertNote(note.text, into);
-    toast({ title: into === "take" ? (where === "existing" ? "Added to Your take" : "Started a post from this note") : (where === "existing" ? "Added to your draft" : "Started a new post with this note"),
+    toast({ title: into === "take" ? (where === "existing" ? "Added to Your thought" : "Started a post from this note") : (where === "existing" ? "Added to your draft" : "Started a new post with this note"),
       description: into === "take" ? "Use Help me write to turn it into a post." : undefined });
   };
   const draftText = text.trim();
@@ -464,7 +464,7 @@ function NotesPanel() {
             <p className="whitespace-pre-wrap break-words text-sm">{note.text}</p>
             <div className="mt-2 flex flex-wrap items-center gap-1">
               <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => insert(note, "body")} data-testid={`button-insert-note-${note.id}`}>Add to post</Button>
-              <Button size="sm" variant="ghost" className="h-8 px-2 text-xs" onClick={() => insert(note, "take")} title="Put this note in Your take for Help me write"><Sparkles className="mr-1 h-3.5 w-3.5" aria-hidden="true" />Use as take</Button>
+              <Button size="sm" variant="ghost" className="h-8 px-2 text-xs" onClick={() => insert(note, "take")} title="Put this note in Your thought for Help me write"><Sparkles className="mr-1 h-3.5 w-3.5" aria-hidden="true" />Use as thought</Button>
               <span className="ml-auto flex">
                 <Button size="icon" variant="ghost" className="h-8 w-8" aria-label="Edit note" onClick={() => setEditing({ id: note.id, text: note.text })}><Pencil className="h-3.5 w-3.5" aria-hidden="true" /></Button>
                 <Button size="icon" variant="ghost" className="h-8 w-8" aria-label="Delete note" disabled={remove.isPending} onClick={() => remove.mutate(note)}><Trash2 className="h-3.5 w-3.5" aria-hidden="true" /></Button>

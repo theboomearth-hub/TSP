@@ -122,6 +122,7 @@ const sourceRow = {
 };
 
 beforeEach(() => {
+  vi.stubEnv("ARTICLE_SOURCING_ENABLED", "true");
   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-20T12:00:00Z"));
   vi.clearAllMocks();
   installInboxRefreshFixture(storage);
@@ -132,6 +133,7 @@ beforeEach(() => {
 afterEach(() => {
   expect(network).not.toHaveBeenCalled();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 import type { ClientFeatures } from "@shared/client-features";
 
 const CLASSIC_LAYOUT_KEY = "tsp:classic-layout";
@@ -33,4 +33,18 @@ export function useWorkspaceLayout(enabled: boolean): { layout: "loading" | "inb
   const inboxAvailable = Boolean(features.data?.linkedinInbox);
   if (enabled && features.isLoading) return { layout: "loading", inboxAvailable };
   return { layout: inboxAvailable && !classic ? "inbox" : "classic", inboxAvailable };
+}
+
+/**
+ * Whether Pundit finds stories (feeds, news search, the story inbox). Off only when the server says so;
+ * while unknown (loading, or an older server) the existing experience stays, and the server still refuses
+ * any story search it has switched off.
+ */
+export function useArticleSourcing(enabled = true): boolean {
+  return useClientFeatures(enabled).data?.articleSourcing !== false;
+}
+
+/** The same answer from the cache, without fetching: for code that acts on a click rather than rendering. */
+export function articleSourcingOff(client: QueryClient): boolean {
+  return client.getQueryData<ClientFeatures>(["/api/features"])?.articleSourcing === false;
 }

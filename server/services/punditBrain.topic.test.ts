@@ -43,6 +43,50 @@ describe("writer rules for topic-first posts", () => {
     for (const rule of ["TOPIC POST", "OPINION POST", "SHAPE:", "HEADLINES-ONLY SOURCE"]) expect(prompt).not.toContain(rule);
   });
 
+  const keywordContent = "Topic: retail media\nThe author's point: Measure incrementality, not clicks";
+  const keywordArticle = { title: "retail media", content: keywordContent, source: "Your thought", url: "",
+    contentMetadata: { ...metadata(keywordContent, { keyword: true }), extractionMethod: "manual" as const } };
+
+  it("a keyword post develops the author's own words and adds no outside facts", async () => {
+    const prompt = await systemPromptFor(keywordArticle);
+    expect(prompt).toContain("KEYWORD POST");
+    expect(prompt).toContain("never return INSUFFICIENT_SOURCE_CONTENT");
+    for (const rule of ["TOPIC POST", "OPINION POST", "HEADLINES-ONLY SOURCE", "SHAPE:"]) expect(prompt).not.toContain(rule);
+  });
+
+  it("a keyword post uses the keyword formats, and a roundup (which needs stories) adds nothing", async () => {
+    expect(await systemPromptFor(keywordArticle, { shape: "lesson" })).toContain("SHAPE: Write it as a lesson");
+    provider.mockClear();
+    expect(await systemPromptFor(keywordArticle, { shape: "takeaways" })).toContain("SHAPE: Write exactly three numbered points");
+    provider.mockClear();
+    expect(await systemPromptFor(keywordArticle, { shape: "roundup" })).not.toContain("SHAPE:");
+  });
+
+  it("a keyword post never adds what happened next, and its length comes from reasoning, not new facts", async () => {
+    const post = await systemPromptFor(keywordArticle);
+    expect(post).toContain("never add what happened next");
+    expect(post).toContain("use it once as the author's own example");
+    expect(post).toContain("never write them in the post");
+    expect(post).toContain("KEYWORD POST LENGTH: write 100 to 200 words");
+    expect(post).not.toContain("KEYWORD ARTICLE LENGTH");
+    provider.mockClear();
+    const article = await systemPromptFor(keywordArticle, { format: "article" });
+    expect(article).toContain("KEYWORD ARTICLE LENGTH: write 300 to 450 words");
+    expect(article).toContain("a title of at most ten words as its own first segment");
+    expect(article).toContain("Write a full article");
+    expect(article).toContain("if there is not enough to say, write shorter");
+    provider.mockClear();
+    const story = await systemPromptFor({ title: "programmatic DOOH", content: topicContent, source: "Campaign", url: "https://campaign.test/x",
+      contentMetadata: metadata(topicContent, { topic: true }) }, { format: "article" });
+    expect(story).not.toContain("KEYWORD ARTICLE LENGTH");
+  });
+
+  it("a lesson asked for on a story adds no rule: it is a keyword format", async () => {
+    const prompt = await systemPromptFor({ title: "programmatic DOOH", content: topicContent, source: "Campaign", url: "https://campaign.test/x",
+      contentMetadata: metadata(topicContent, { topic: true }) }, { shape: "lesson" });
+    expect(prompt).not.toContain("SHAPE:");
+  });
+
   it("rejects an unknown shape before calling the AI", async () => {
     await expect(generatePlatformReviewsDetailed({ title: "t", content: topicContent, source: "Campaign", url: "https://campaign.test/x", contentMetadata: metadata(topicContent) },
       ["linkedin"], { shape: "essay" as never })).rejects.toMatchObject({ code: "ai_invalid_input" });

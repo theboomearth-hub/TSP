@@ -76,4 +76,81 @@ describe("deterministic editorial evidence", () => {
     const content = 'Research Desk quotes the researcher: "I tested this."';
     expect(validateEvidenceAttributions(content, [{ text: content, excerptIds: ["p1"] }], brief)).toEqual([]);
   });
+
+  it("labels a keyword post as the author's own words, and lets it echo only experience the author stated", () => {
+    const meta = (content: string) => ({ extractionMethod: "manual" as const, originalLength: content.length, retainedLength: content.length, truncated: false, keyword: true });
+    const bare = "Topic: retail media";
+    const bareBrief = buildEvidenceBrief({ title: "retail media", source: "Your thought", content: bare, contentMetadata: meta(bare) });
+    expect(bareBrief.warnings.map(warning => warning.code)).toEqual(["keyword_only"]);
+    const claim = "In our team, holdout tests changed how we buy retail media.";
+    expect(validateEvidenceAttributions(claim, [{ text: claim, excerptIds: ["p1"] }], bareBrief)).toContain("Do not claim personal experience or access; attribute source experiences to the source");
+    const stated = "Topic: retail media\nFrom the author's own work: Our team ran 3 holdout tests";
+    const statedBrief = buildEvidenceBrief({ title: "retail media", source: "Your thought", content: stated, contentMetadata: meta(stated) });
+    expect(validateEvidenceAttributions(claim, [{ text: claim, excerptIds: ["p2"] }], statedBrief)).toEqual([]);
+  });
+
+  describe("a keyword post adds no outcomes or figures the author didn't give", () => {
+    const given = "Topic: cash-flow forecasting\nThe author's point: CFOs trust a 13-week cash forecast more than any dashboard.\n"
+      + "From the author's own work: We moved 40 finance teams to weekly forecasts this year:";
+    const meta = { extractionMethod: "manual" as const, originalLength: given.length, retainedLength: given.length, truncated: false, keyword: true };
+    const brief = buildEvidenceBrief({ title: "cash-flow forecasting", source: "Your thought", content: given, contentMetadata: meta });
+    const check = (text: string) => validateEvidenceAttributions(text, [{ text, excerptIds: ["p1"] }], brief);
+    const outcome = "Keyword post: remove results or outcomes the author did not give";
+    const figure = "Keyword post: remove numbers the author did not give";
+
+    // The fallback writer's output on 7 Dec 2026: each sentence reports a result nobody gave it.
+    it.each([
+      "This year, we moved 40 finance teams to weekly forecasts. The results were telling.",
+      "Teams became more agile and responsive.",
+      "Weekly updates allowed for real-time adjustments.",
+      "This practice built confidence among CFOs.",
+      "This shift has delivered better visibility and control over cash positions.",
+      "We've seen forecast errors shrink.",
+      "We learned that weekly beats monthly.",
+      // Slipped past the first version of the check on 7 Dec 2026.
+      "The results have been promising.",
+      "The transition was significant.",
+      "This shift has highlighted the value of frequent updates.",
+    ])("rejects an invented outcome: %s", text => {
+      expect(check(text)).toContain(outcome);
+    });
+
+    it("rejects a figure the author didn't give, but allows theirs, list numbering and the link", () => {
+      expect(check("3 out of 4 CFOs prefer a weekly forecast.")).toContain(figure);
+      expect(check("In 2026, forecasting moved weekly.")).toContain(figure);
+      expect(check("We moved 40 finance teams to weekly forecasts. A 13-week view shows what's coming.")).toEqual([]);
+      expect(check("1. Start with cash in.\n\n2. Review it weekly.\n\n3️⃣ Share it with the CFO.")).toEqual([]);
+      expect(check("Our write-up: https://example.com/2026/forecast-study-99")).toEqual([]);
+    });
+
+    it("allows general reasoning and advice, and anything the author said themselves", () => {
+      for (const text of [
+        "A 13-week forecast can improve decisions because it shows timing, not just totals.",
+        "Weekly forecasts help CFOs act before cash gets tight.",
+        "Trust is gained slowly and lost quickly.",
+        "Teams that cut reporting to one page move faster.",
+        "Dashboards show what happened; a forecast shows what's coming.",
+        "A shift to weekly forecasts asks more of the team at first.",
+      ]) expect(check(text)).toEqual([]);
+      const said = "Topic: onboarding\nFrom the author's own work: Churn halved after we cut onboarding to 2 days.";
+      const saidBrief = buildEvidenceBrief({ title: "onboarding", source: "Your thought", content: said, contentMetadata: { ...meta, originalLength: said.length, retainedLength: said.length } });
+      const echo = "Churn halved after we cut onboarding to 2 days.";
+      expect(check("Churn halved after we cut onboarding.")).toContain(outcome);
+      expect(validateEvidenceAttributions(echo, [{ text: echo, excerptIds: ["p2"] }], saidBrief)).toEqual([]);
+    });
+
+    it("rejects the writer's passage labels copied into the post, but not the word topic in a sentence", () => {
+      const label = "Keyword post: remove the passage labels from the text";
+      expect(check("From the author's own work: we moved 40 finance teams to weekly forecasts.")).toContain(label);
+      expect(check("The author’s point: CFOs trust a 13-week cash forecast.")).toContain(label);
+      expect(check("Topic: cash-flow forecasting\n\nCFOs trust a 13-week cash forecast.")).toContain(label);
+      expect(check("Today's topic: why a 13-week view beats a dashboard.")).toEqual([]);
+    });
+
+    it("leaves posts written from a source alone", () => {
+      const story = buildEvidenceBrief(source);
+      const text = "The trial covered 30 stores. The results were mixed.";
+      expect(validateEvidenceAttributions(text, [{ text, excerptIds: ["p2"] }], story)).toEqual([]);
+    });
+  });
 });

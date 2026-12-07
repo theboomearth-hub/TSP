@@ -1,5 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useToast } from "./use-toast";
+import { useQueryClient } from "@tanstack/react-query";
+import { articleSourcingOff } from "./use-client-features";
 
 export interface InboxRefreshProgress {
   articlesProcessed: number;
@@ -31,6 +33,7 @@ interface UseInboxRefreshOptions {
 export function useInboxRefresh(options: UseInboxRefreshOptions = {}) {
   const { autoRefresh: defaultAutoRefresh = false, onJobQueued, onComplete, onError } = options;
   const { toast } = useToast();
+  const client = useQueryClient();
 
   const [jobId, setJobId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -54,6 +57,8 @@ export function useInboxRefresh(options: UseInboxRefreshOptions = {}) {
    * default is silent auto-refresh-on-load).
    */
   const startRefresh = useCallback(async (autoRefreshOverride?: boolean) => {
+    // With article sourcing off there are no stories to find: starting a refresh does nothing.
+    if (articleSourcingOff(client)) return;
     const isAuto = autoRefreshOverride ?? defaultAutoRefresh;
     silentRef.current = isAuto;
     setIsLoading(true);
@@ -120,7 +125,7 @@ export function useInboxRefresh(options: UseInboxRefreshOptions = {}) {
       }
       setIsLoading(false);
     }
-  }, [defaultAutoRefresh, onJobQueued, onComplete, onError, toast]);
+  }, [client, defaultAutoRefresh, onJobQueued, onComplete, onError, toast]);
 
   /**
    * Poll job status from the server.

@@ -49,4 +49,28 @@ describe("LinkedIn composer helpers", () => {
       body: { title: "programmatic DOOH", content: "programmatic DOOH\n\nBuyers won't scale it without shared measurement.", opinionOnly: true, sourceLabel: "Your view" },
     });
   });
+
+  it("writes from a keyword and the person's own words, in the chosen format and length", () => {
+    const keyword = { keyword: " retail media ", thought: "Measure incrementality, not clicks", detail: "Write-up: https://example.com/x" };
+    expect(generationRequest({ keyword, angle: "", take: "", toneKey: "thoughtLeader", shape: "lesson", format: "article" })).toEqual({
+      endpoint: "/api/instant-review/manual",
+      body: { selectedPlatforms: ["linkedin"], tones: ["thoughtLeader"], format: "article", title: "retail media", content: "",
+        keywordPost: { keyword: "retail media", thought: "Measure incrementality, not clicks", detail: "Write-up: https://example.com/x" }, shape: "lesson" },
+    });
+    const plain = generationRequest({ keyword: { keyword: "AI", thought: "", detail: "" }, angle: "", take: "", toneKey: "thoughtLeader", shape: "post" });
+    expect(plain).toMatchObject({ body: { format: "short-post", title: "AI" } });
+    expect(plain).not.toHaveProperty("body.shape");
+  });
+
+  it("asks for a keyword or a thought, and keeps each field within its limit", () => {
+    const ask = (keyword: object) => generationRequest({ keyword: { keyword: "", thought: "", detail: "", ...keyword }, angle: "", take: "", toneKey: "thoughtLeader" });
+    expect(ask({})).toEqual({ error: "Add a keyword, or your thought in a few words." });
+    expect(ask({ thought: "Hiring is a sales job" })).toMatchObject({ body: { title: "Hiring is a sales job" } });
+    expect(ask({ keyword: "retail media", thought: "x".repeat(301) })).toEqual({ error: "Keep your thought to one line (300 characters)." });
+  });
+
+  it("a story reply ignores keyword fields", () => {
+    expect(generationRequest({ source, keyword: { keyword: "retail media", thought: "", detail: "" }, angle: "", take: "", toneKey: "thoughtLeader" }))
+      .toMatchObject({ endpoint: "/api/instant-review/selected" });
+  });
 });

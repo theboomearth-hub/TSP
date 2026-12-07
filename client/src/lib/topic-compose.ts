@@ -23,7 +23,8 @@ export async function saveTopicStory(story: TopicStory): Promise<void> {
 }
 
 /** The label a written post carries: what it was written from. */
-export function writtenFromLabel(warnings: ReadonlyArray<{ code: string }> | undefined): "headlines" | "opinion" | null {
+export function writtenFromLabel(warnings: ReadonlyArray<{ code: string }> | undefined): "headlines" | "opinion" | "thought" | null {
+  if (warnings?.some(warning => warning.code === "keyword_only")) return "thought";
   if (warnings?.some(warning => warning.code === "opinion_only")) return "opinion";
   if (warnings?.some(warning => warning.code === "headlines_only")) return "headlines";
   return null;

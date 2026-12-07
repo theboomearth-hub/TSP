@@ -1,6 +1,6 @@
 import type { Request, Response } from "express";
 import { z } from "zod";
-import { TOPIC_SHAPES } from "@shared/topic-stories";
+import { WRITING_SHAPES } from "@shared/keyword-writing";
 import { EDITORIAL_TONES, supportsArticle } from "@shared/editorial";
 import { authedOf } from "../middlewares/requireDbUser";
 import { storage } from "../storage";
@@ -9,8 +9,8 @@ import type { EditorialOptions } from "../services/punditBrain";
 
 export const editorialPreferences = {
   format: z.enum(["short-post", "article"]).default("short-post"),
-  /** How a topic post is built; a plain post when absent. */
-  shape: z.enum(TOPIC_SHAPES).optional(),
+  /** How a topic or keyword post is built; a plain post when absent. */
+  shape: z.enum(WRITING_SHAPES).optional(),
   userContext: z.string().trim().max(4000).optional(),
   tones: z.array(z.enum(EDITORIAL_TONES)).min(1).max(EDITORIAL_TONES.length).optional(),
 };

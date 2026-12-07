@@ -1,7 +1,7 @@
 import express from "express";
 import request from "supertest";
 import { randomUUID } from "node:crypto";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { inboxRefreshMessage, type InboxRefreshOutcome, type InboxRefreshResult } from "@shared/inbox-refresh";
 
 const fixtures = vi.hoisted(() => ({
@@ -41,8 +41,11 @@ function result(outcome: InboxRefreshOutcome): InboxRefreshResult {
 function job(id = "same-job") {
   return { id, data: { ...fixtures.scope, startedAt: Date.now(), autoRefresh: true }, progress: vi.fn().mockResolvedValue(undefined) };
 }
+afterEach(() => vi.unstubAllEnvs());
 beforeEach(() => {
   vi.resetAllMocks();
+  // The refresh contract applies with article sourcing on; the last case covers it off.
+  vi.stubEnv("ARTICLE_SOURCING_ENABLED", "true");
   fixtures.storage.withoutStoryCopies.mockImplementation(async (_scope: unknown, rows: unknown[]) => rows);
   fixtures.storage.getInboxRefreshReceipt.mockResolvedValue(undefined);
   fixtures.storage.getUserProfile.mockResolvedValue({ id: "profile" });
@@ -106,6 +109,15 @@ describe("refresh caller outcome parity", () => {
     expect(task.progress).toHaveBeenCalledExactlyOnceWith(expected);
     expect(fixtures.storage.updateInboxItem).not.toHaveBeenCalled();
     expect(fixtures.storage.getInboxItems).not.toHaveBeenCalled();
+  });
+
+  it("refuses to start a refresh while article sourcing is off, before any receipt, queue or fetch", async () => {
+    vi.stubEnv("ARTICLE_SOURCING_ENABLED", "");
+    const response = await request(app).post("/api/inbox/refresh").send({ autoRefresh: false }).expect(404);
+    expect(response.body).toEqual({ code: "article_sourcing_off", message: "Finding stories is turned off. Write from a keyword instead." });
+    expect(fixtures.storage.getInboxRefreshReceipt).not.toHaveBeenCalled();
+    expect(fixtures.enqueue).not.toHaveBeenCalled();
+    expect(fixtures.process).not.toHaveBeenCalled();
   });
 
   it("returns 502 for sync failures and throws for worker retry without prefetch dismissal", async () => {

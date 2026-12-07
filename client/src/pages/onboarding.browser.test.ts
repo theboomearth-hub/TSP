@@ -30,6 +30,8 @@ let refreshes: Body[];
 // The first refresh: whether it is admitted, and what its job reports when polled.
 let refreshAdmission: number;
 let refreshJob: object;
+/** The server's article sourcing switch. These journeys cover setup with sourcing on unless a case turns it off. */
+let articleSourcing: boolean;
 const refreshFound = { status: "completed", progress: { articlesProcessed: 12, articlesMatched: 4, articlesCreated: 3, success: true } };
 const refreshChecking = { status: "active", progress: { articlesProcessed: 12, articlesMatched: 0, articlesCreated: 0 } };
 // What /api/profile says about setup, and accounts finished by the email link.
@@ -145,7 +147,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   errors = []; completions = []; calls = []; refreshes = []; saves = []; savesFail = false; registrations = [];
-  refreshAdmission = 202; refreshJob = refreshFound;
+  refreshAdmission = 202; refreshJob = refreshFound; articleSourcing = true;
   completionStatus = 200; handlers = { ...defaults }; profileStatus = "not-started";
   context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   await context.route("**/*", async (route) => {
@@ -155,6 +157,7 @@ beforeEach(async () => {
     const reply = (data: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(data) }).catch(() => undefined);
     if (url.pathname === "/api/me") return reply({ id: "fixture-user", industry: "technology-saas", country: "India" });
     if (url.pathname === "/api/profile") return reply({ onboardingStatus: profileStatus });
+    if (url.pathname === "/api/features") return reply({ linkedinInbox: true, allIntegrations: false, articleSourcing });
     if (url.pathname === "/api/complete-registration") {
       registrations.push(route.request().postDataJSON());
       return reply({ registrationCompleted: true });
@@ -781,5 +784,48 @@ describe("setup from the home page's sentence", { timeout: 15_000 }, () => {
     expect(registrations).toEqual([expect.objectContaining({ firstName: "Fixture", lastName: "User" })]);
     expect(sent("quick-setup")).toEqual([{ focusDescription: sentence, industry: "technology-saas", searchEdition: "en-IN", skipQuestion: true }]);
     expect(await stored()).toBeNull();
+  });
+});
+
+describe("one-click setup without article sourcing", { timeout: 15_000 }, () => {
+  // The server sends only the summary and the save: no news search, sources or people.
+  const keywordStream = () => sse([
+    { type: "progress", step: null, message: "Reading what you do…" },
+    { type: "understanding", understanding: summary },
+    { type: "progress", step: null, message: "Choosing your keywords from what you wrote…" },
+    { type: "saved", setup: { ...quickSaved, publications: [], influencers: [], companies: [] }, degraded: false }, { type: "done" },
+  ]);
+  beforeEach(() => { articleSourcing = false; handlers["quick-setup"] = () => ({ raw: keywordStream() }); });
+
+  it("talks about writing, not a news feed, and offers no source picking", async () => {
+    await page.goto(`${origin}/onboarding`);
+    await browserExpect(question()).toBeVisible();
+    await browserExpect(page.getByText("I'm Pundit. I'll set up your writing.")).toBeVisible();
+    await browserExpect(page.getByText(/news feed/)).toHaveCount(0);
+    await browserExpect(page.getByRole("button", { name: "I'd rather choose each source myself" })).toHaveCount(0);
+  });
+
+  it("picks keywords, starts no story search and opens Compose with a writing prompt", async () => {
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await context.route("**/api/onboarding/quick-setup", async route => {
+      calls.push({ path: "quick-setup", body: route.request().postDataJSON() });
+      await held;
+      await route.fulfill({ status: 200, contentType: "text/event-stream", body: keywordStream() }).catch(() => undefined);
+    });
+    await page.goto(`${origin}/onboarding`);
+    await message().fill(focus);
+    await setMeUp().click();
+    await browserExpect(working().getByRole("heading", { name: "Setting up your writing" })).toBeVisible();
+    await browserExpect(working().getByText("Compose opens as soon as your keywords are picked.")).toBeVisible();
+    await browserExpect(working().getByText("Finding your first stories")).toHaveCount(0);
+    await browserExpect(working().getByText("Picking sources")).toHaveCount(0);
+    await browserExpect(working().getByText("Choosing your keywords")).toBeVisible();
+    release();
+    await browserExpect(workspace()).toBeVisible();
+    await browserExpect(page).toHaveURL(`${origin}/dashboard?compose=1`);
+    await browserExpect(page.getByText("You're set up", { exact: true })).toBeVisible();
+    await browserExpect(page.getByText("Pick a keyword and write your first post.", { exact: true })).toBeVisible();
+    expect(refreshes).toEqual([]);
   });
 });
