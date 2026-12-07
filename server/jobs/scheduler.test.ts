@@ -1,17 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const { query, release, connect, set, storage, enqueuePublishDraft, enqueueInboxRefresh, cronSchedule, observeStart, observeFinish } = vi.hoisted(() => ({
+const { query, release, connect, set, storage, enqueuePublishDraft, enqueueInboxRefresh, cronSchedule, observeStart, observeFinish, functionHandled, noteHandled } = vi.hoisted(() => ({
   query: vi.fn(), release: vi.fn(), connect: vi.fn(), set: vi.fn(),
   storage: { getSchedulerScopes: vi.fn(), getScheduledDraftsForPublishing: vi.fn(), getDraftScheduleTargetsForPublishing: vi.fn(), getSchedulerActivity: vi.fn() },
   enqueuePublishDraft: vi.fn(), enqueueInboxRefresh: vi.fn(), cronSchedule: vi.fn(),
-  observeStart: vi.fn(), observeFinish: vi.fn(),
+  observeStart: vi.fn(), observeFinish: vi.fn(), functionHandled: vi.fn(), noteHandled: vi.fn(),
 }));
 vi.mock("../db", () => ({ pool: { connect } }));
 vi.mock("../storage", () => ({ storage }));
 vi.mock("../lib/redis", () => ({ redis: { set } }));
 vi.mock("./queue", () => ({ enqueuePublishDraft, enqueueInboxRefresh }));
 vi.mock("node-cron", () => ({ default: { schedule: cronSchedule } }));
-vi.mock("./execution-health", () => ({ observeSchedulerStart: observeStart, observeSchedulerFinish: observeFinish }));
-import { intervalCron, runSchedulerCycle, publishDueDrafts, scheduleActiveUserRefresh, initializeScheduler, stopScheduler } from "./scheduler";
+vi.mock("./execution-health", () => ({ observeSchedulerStart: observeStart, observeSchedulerFinish: observeFinish,
+  functionHandledRecently: functionHandled, noteFunctionHandled: noteHandled }));
+import { intervalCron, runSchedulerCycle, publishDueDrafts, initializeScheduler, stopScheduler, inProcessJobs, isExternalJob, runExternalJob, standbyJobs } from "./scheduler";
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -23,11 +24,76 @@ beforeEach(() => {
 afterEach(async () => { await stopScheduler(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 describe("scheduler", () => {
+  const productionScheduler = () => { vi.stubEnv("NODE_ENV", "production"); vi.stubEnv("BACKGROUND_JOBS_ENABLED", "true"); vi.stubEnv("CRON_SCHEDULER", "true"); };
+  const registered = () => cronSchedule.mock.calls.map(([expression]) => expression);
   it("registers essential communication recovery independently of optional digest and announcement flags", async () => {
-    vi.stubEnv("NODE_ENV", "production"); vi.stubEnv("BACKGROUND_JOBS_ENABLED", "true"); vi.stubEnv("CRON_SCHEDULER", "true");
+    productionScheduler(); vi.stubEnv("ARTICLE_SOURCING_ENABLED", "true");
     vi.stubEnv("EMAIL_DIGEST_ENABLED", "false"); vi.stubEnv("EMAIL_ANNOUNCEMENTS_ENABLED", "false"); vi.stubEnv("EMAIL_WEEKLY_SUMMARY_ENABLED", "false"); vi.stubEnv("POOL_CRAWL_ENABLED", "false");
     expect(await initializeScheduler()).toBe(true);
     expect(cronSchedule).toHaveBeenCalledTimes(4);
+  });
+  it("times no story jobs without article sourcing: no refreshes, crawl or story digest", async () => {
+    productionScheduler(); vi.stubEnv("EMAIL_DIGEST_ENABLED", "true");
+    expect(inProcessJobs()).toEqual(["publish", "email-communications"]);
+    expect(await initializeScheduler()).toBe(true);
+    expect(cronSchedule).toHaveBeenCalledTimes(2);
+  });
+  it("leaves the external jobs to the Cloud Run function, on standby here, and keeps the rest, including admin operations", async () => {
+    productionScheduler(); vi.stubEnv("EXTERNAL_SCHEDULER", "true"); vi.stubEnv("ARTICLE_SOURCING_ENABLED", "true");
+    vi.stubEnv("ADMIN_OPERATIONS_ENABLED", "true"); vi.stubEnv("ADMIN_ROLLUPS_ENABLED", "true"); vi.stubEnv("POOL_CRAWL_ENABLED", "false");
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    expect(inProcessJobs()).toEqual(["active", "top", "admin-operations"]);
+    expect(standbyJobs()).toEqual(["publish", "email-communications", "admin-rollups"]);
+    expect(await initializeScheduler()).toBe(true);
+    expect(registered()).toEqual(["0 */6 * * *", "*/30 * * * *", "*/1 * * * *", "*/1 * * * *", "*/1 * * * *", "*/15 * * * *"]);
+  });
+  it("stands in for the function only while it is quiet, without claiming the slot otherwise", async () => {
+    productionScheduler(); vi.stubEnv("EXTERNAL_SCHEDULER", "true");
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    storage.getSchedulerScopes.mockResolvedValue([]);
+    await initializeScheduler();
+    const tick = cronSchedule.mock.calls[0][1] as () => Promise<void>;
+    functionHandled.mockResolvedValue(true);
+    await tick();
+    expect(connect).not.toHaveBeenCalled(); expect(set).not.toHaveBeenCalled();
+    functionHandled.mockResolvedValue(false);
+    await tick(); await tick();
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(warned).toHaveBeenCalledTimes(1);
+    expect(warned.mock.calls[0][0]).toContain("publish: the Cloud Run function has not run it lately");
+    functionHandled.mockResolvedValue(true);
+    await tick();
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(console.log).toHaveBeenCalledWith("[scheduler] publish: the Cloud Run function is running it again");
+  });
+  it("validates every interval before registering any task", async () => {
+    productionScheduler(); vi.stubEnv("CRON_PUBLISH_INTERVAL", "7");
+    await expect(initializeScheduler()).rejects.toThrow("Unsupported cron interval");
+    expect(cronSchedule).not.toHaveBeenCalled();
+  });
+  it("only names functions-side jobs as external, never prototype keys or app-only jobs", () => {
+    for (const name of ["publish", "email-communications", "admin-rollups"]) expect(isExternalJob(name)).toBe(true);
+    for (const name of ["active", "top", "pool-crawl", "email-digest", "email-planning", "admin-operations", "toString", "__proto__", "", 1, undefined]) expect(isExternalJob(name)).toBe(false);
+  });
+  it("runs an external job under the same lock and slot marker, and reports a turned-off job", async () => {
+    storage.getSchedulerScopes.mockResolvedValue([]);
+    expect(await runExternalJob("publish")).toBe("ran");
+    expect(set).toHaveBeenCalledWith(expect.stringMatching(/^scheduler:slot:publish:\d+$/), "1", "EX", 120, "NX");
+    set.mockResolvedValue(null);
+    expect(await runExternalJob("publish")).toBe("skipped");
+    expect(await runExternalJob("admin-rollups", {})).toBe("disabled");
+    await expect(runExternalJob("admin-operations" as never)).rejects.toThrow("runs only inside the app");
+  });
+  it("tells the app to stand down only after a run that did not fail", async () => {
+    storage.getSchedulerScopes.mockResolvedValue([]);
+    await runExternalJob("publish");
+    expect(noteHandled).toHaveBeenCalledWith("publish", 1);
+    noteHandled.mockClear();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    storage.getSchedulerScopes.mockRejectedValue(new Error("database down"));
+    await expect(runExternalJob("publish")).rejects.toThrow("database down");
+    expect(noteHandled).not.toHaveBeenCalled();
   });
   it("does not register communication senders outside production scheduler gates", async () => {
     vi.stubEnv("BACKGROUND_JOBS_ENABLED", "false");
@@ -38,9 +104,10 @@ describe("scheduler", () => {
     expect(intervalCron(Number(minutes))).toBe(expression);
   });
   it.each([0, -1, NaN, 1.5, 90, 7, 1500])("rejects inexact/invalid cadence %s", (minutes) => expect(() => intervalCron(minutes)).toThrow());
-  it("registers each task only once with UTC and local no-overlap", () => {
-    scheduleActiveUserRefresh(); scheduleActiveUserRefresh();
-    expect(cronSchedule).toHaveBeenCalledTimes(1);
+  it("registers each task only once with UTC and local no-overlap", async () => {
+    productionScheduler(); vi.stubEnv("ARTICLE_SOURCING_ENABLED", "true"); vi.stubEnv("POOL_CRAWL_ENABLED", "false");
+    await initializeScheduler(); await initializeScheduler();
+    expect(cronSchedule).toHaveBeenCalledTimes(4);
     expect(cronSchedule).toHaveBeenCalledWith("0 */6 * * *", expect.any(Function), { timezone: "UTC", noOverlap: true });
   });
   it("does not run while another instance holds the transaction lock", async () => {

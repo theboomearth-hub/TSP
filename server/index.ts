@@ -215,6 +215,7 @@ app.get("/api/diagnostics", (req, res, next) => {
         nodeEnv: process.env.NODE_ENV,
         backgroundJobsEnabled: process.env.BACKGROUND_JOBS_ENABLED === "true",
         cronSchedulerEnabled: process.env.CRON_SCHEDULER === "true",
+        externalScheduler: process.env.EXTERNAL_SCHEDULER === "true",
         publishingMode: process.env.PUBLISHING_MODE,
       },
       process: {

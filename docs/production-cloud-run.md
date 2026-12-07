@@ -25,10 +25,12 @@ documents, which has been retired.
 - Service settings: minimum and maximum 1 instance, CPU always allocated,
   `BACKGROUND_JOBS_ENABLED=true`, `CRON_SCHEDULER=true`. With one instance
   there is exactly one scheduler. `EMAIL_DIGEST_ENABLED` is unset, so digest
-  emails are off.
+  emails are off. With `EXTERNAL_SCHEDULER=true`, the publishing, email and
+  rollup jobs run in the `tsp-scheduler` Cloud Run function instead (see
+  [Scheduler function](#scheduler-function)).
 - The shared article index crawl (`jobs/pool-crawl.ts`) runs under the same
   scheduler every `POOL_CRAWL_INTERVAL` minutes (default 15) unless
-  `POOL_CRAWL_ENABLED=false`. Its log line is `[pool-crawl] N publications
+  `POOL_CRAWL_ENABLED=false`, and only with `ARTICLE_SOURCING_ENABLED=true`. Its log line is `[pool-crawl] N publications
   (F failed), S new stories, R readable + U unreadable bodies, P pruned`.
   Migration 0045 creates its tables (`publications`, `pooled_articles`); 0046 adds
   discovery (`discovered_sites`, `watch_terms`) and WebSub columns. Related settings,
@@ -199,6 +201,100 @@ gcloud run services update-traffic tsp-app --region asia-south1 --remove-tags "r
 E2E_BASE_URL=https://www.thesocialpundit.com E2E_API_BASE_URL=https://www.thesocialpundit.com \
   pnpm exec playwright test --config=playwright.deployment.config.ts
 ```
+
+## Scheduler function
+
+The publishing, email and rollup jobs run in a Cloud Run function,
+**`tsp-scheduler`** (asia-south1), not in the `tsp-app` container. Cloud
+Scheduler calls it once per job, on the job's UTC schedule:
+
+| Cloud Scheduler job | Schedule (UTC) | What the run does |
+| --- | --- | --- |
+| `tsp-scheduler-publish` | every minute (`CRON_PUBLISH_INTERVAL`) | Queues the posts that are due |
+| `tsp-scheduler-email-communications` | every minute | Billing and account emails, delivery recovery |
+| `tsp-scheduler-admin-rollups` | every 15 minutes, only with `ADMIN_ROLLUPS_ENABLED=true` | Admin statistics |
+
+The function finds due work and queues it. The publishing workers still run in
+`tsp-app`, so the service keeps its one always-on instance. `admin-operations`
+and `email-planning` stay in the app: admin-operations reports the AI health
+that only the app's own process sees. The story jobs (`active`, `top`,
+`pool-crawl`, `email-digest`) run in the app, and only with
+`ARTICLE_SOURCING_ENABLED=true`.
+
+- **Code.** The function runs the app's own job code
+  (`server/functions/scheduler.ts`; the job list is `server/jobs/scheduler-jobs.ts`),
+  built by `npm run build:scheduler-function`. Deploy it from the same commit
+  as the app release.
+- **Configuration.** `scripts/scheduler-function.sh` copies it from the live
+  `tsp-app` service: the `DATABASE_URL`, `REDIS_URL` and `RESEND_API_KEY`
+  secrets, and the plain settings the jobs read (`APP_URL`, `RESEND_FROM_EMAIL`,
+  `PUBLISHING_MODE` and the job flags). Run `deploy` again after changing any of
+  them on the app.
+- **Access.** The function refuses unauthenticated calls; only the
+  `tsp-scheduler-invoker` service account may call it. It runs as
+  `tsp-scheduler-runtime`, which can read only those three secrets.
+- **Limits.** One instance at most (an instance holds 3 of the Redis Cloud
+  plan's 30 connections), 10 concurrent requests, 300 s timeout, 1 vCPU, 512 MiB.
+- **No double runs.** Every run takes the same Postgres lock and Redis slot
+  marker as an in-app run, so a retried or duplicate trigger, or the app running
+  the same job, never runs a slot twice.
+- **Standby.** `EXTERNAL_SCHEDULER=true` on `tsp-app` hands these jobs to the
+  function, and the app keeps them on standby. Each function run that does not
+  fail leaves a mark in Redis (`bull:scheduler:function:<job>`) for three
+  intervals, at least five minutes. If the mark lapses because the function
+  stopped, failed or its triggers were paused, the app runs the job itself and
+  logs `the Cloud Run function has not run it lately; running it here`, then
+  `the Cloud Run function is running it again` once it recovers.
+- **Health.** Runs record the same scheduler health as before, so the admin
+  page is unchanged; `/api/diagnostics` shows `externalScheduler`. The function
+  logs `[scheduler-fn] publish ran in 58ms`, `skipped` (another run had the
+  slot), `disabled`, or `failed` with HTTP 500.
+
+### One-time setup
+
+Billing must be on. Functions are built by Cloud Build, so this enables it:
+
+```bash
+ACCOUNT=hello@thesocialpundit.com scripts/scheduler-function.sh setup
+```
+
+It enables the Cloud Functions, Cloud Build, Cloud Scheduler, Cloud Run and
+Artifact Registry APIs, creates the two service accounts and lets the runtime
+account read the three secrets.
+
+### First rollout
+
+1. With a release of this code ready (candidate checked, migrations applied),
+   deploy the function with its triggers paused, run each job once, and check
+   the logs say `ran` or `skipped`:
+   ```bash
+   ACCOUNT=hello@thesocialpundit.com scripts/scheduler-function.sh deploy --paused
+   ACCOUNT=hello@thesocialpundit.com scripts/scheduler-function.sh run
+   ACCOUNT=hello@thesocialpundit.com scripts/scheduler-function.sh status
+   ```
+2. `resume` the triggers. The app is still running the same jobs; the locks
+   let only one run each slot.
+3. Promote the release with `EXTERNAL_SCHEDULER=true` added to the final
+   deploy's `--update-env-vars`. Later deploys keep it, because
+   `--update-env-vars` changes only the variables it names.
+4. Check that a scheduled test post publishes on time, and that the app logs
+   `publish, email-communications, admin-rollups run in the Cloud Run function`
+   without standby warnings.
+
+### Each release
+
+After migrations and before promoting, run `deploy` (without `--paused`;
+existing triggers keep their state) from the release commit. During the
+handover the function keeps queueing due posts; they publish as soon as the
+final revision's workers start.
+
+### Roll back
+
+Run `scripts/scheduler-function.sh pause`. Within five minutes (45 for
+rollups) the app's standby is running the jobs again. To return them to the app
+for good, deploy with `EXTERNAL_SCHEDULER=false`, then leave the triggers
+paused. To roll back only the function's code, run `deploy` from the previous
+release commit.
 
 ## Analytics (Google Analytics 4 + Tag Manager)
 

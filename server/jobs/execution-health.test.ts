@@ -1,8 +1,9 @@
-import { beforeEach, expect, it, vi } from "vitest";
-const m = vi.hoisted(() => ({ hset: vi.fn(), expire: vi.fn(), exec: vi.fn(), eval: vi.fn(), read: vi.fn() }));
-vi.mock("../lib/redis", () => ({ redis: { multi: () => ({ hset: m.hset }), eval: m.eval, hgetall: m.read } }));
-import { executionState, observeSchedulerFinish, observeSchedulerStart, readSchedulerExecutionHealth } from "./execution-health";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+const m = vi.hoisted(() => ({ hset: vi.fn(), expire: vi.fn(), exec: vi.fn(), eval: vi.fn(), read: vi.fn(), set: vi.fn(), exists: vi.fn() }));
+vi.mock("../lib/redis", () => ({ redis: { multi: () => ({ hset: m.hset }), eval: m.eval, hgetall: m.read, set: m.set, exists: m.exists } }));
+import { executionState, functionHandledRecently, noteFunctionHandled, observeSchedulerFinish, observeSchedulerStart, readSchedulerExecutionHealth } from "./execution-health";
 const now = Date.parse("2026-10-23T10:00:00Z");
+afterEach(() => vi.unstubAllEnvs());
 beforeEach(() => {
   vi.clearAllMocks(); m.hset.mockReturnValue({ expire: m.expire }); m.expire.mockReturnValue({ exec: m.exec });
   m.exec.mockResolvedValue([[null, 1], [null, 1]]); m.eval.mockResolvedValue(1); m.read.mockResolvedValue({});
@@ -40,4 +41,21 @@ it("returns unavailable on malformed observations rather than inventing health",
 });
 it.each([0, -1, NaN, 1.5])("rejects invalid configured observation cadence %s", interval => {
   expect(() => executionState({}, interval, now)).toThrow("Invalid scheduler observation cadence");
+});
+it("reports no story jobs without article sourcing, and all of them with it", async () => {
+  vi.stubEnv("EMAIL_DIGEST_ENABLED", "true");
+  const names = async () => (await readSchedulerExecutionHealth()).tasks.map(task => task.name);
+  expect(await names()).toEqual(["publish", "email-communications"]);
+  vi.stubEnv("ARTICLE_SOURCING_ENABLED", "true");
+  expect(await names()).toEqual(["active", "top", "publish", "email-communications", "email-digest", "pool-crawl"]);
+});
+it("marks a function-handled job for three intervals, at least five minutes, and reads the mark back", async () => {
+  await noteFunctionHandled("publish", 1);
+  expect(m.set).toHaveBeenCalledWith(expect.stringContaining("scheduler:function:publish"), expect.any(String), "EX", 300);
+  await noteFunctionHandled("admin-rollups", 15);
+  expect(m.set).toHaveBeenLastCalledWith(expect.stringContaining("scheduler:function:admin-rollups"), expect.any(String), "EX", 2700);
+  m.exists.mockResolvedValue(1);
+  expect(await functionHandledRecently("publish")).toBe(true);
+  m.exists.mockResolvedValue(0);
+  expect(await functionHandledRecently("publish")).toBe(false);
 });

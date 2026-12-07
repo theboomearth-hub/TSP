@@ -3,18 +3,19 @@ import { enqueueInboxRefresh, enqueuePublishDraft } from "./queue";
 import { storage, type TenantScope } from "../storage";
 import { pool } from "../db";
 import { redis } from "../lib/redis";
-import { observeSchedulerStart, observeSchedulerFinish } from "./execution-health";
+import { observeSchedulerStart, observeSchedulerFinish, functionHandledRecently, noteFunctionHandled } from "./execution-health";
+import { SCHEDULER_JOB_SETTINGS, externalScheduler, inProcessJobs, intervalCron, standbyJobs, type SchedulerJobName } from "./scheduler-jobs";
+
+export { externalScheduler, inProcessJobs, intervalCron, isExternalJob, standbyJobs, type SchedulerJobName } from "./scheduler-jobs";
+
+type Work = (slot: number, assertConnected: () => Promise<void>) => Promise<unknown>;
+/** "skipped": another process or trigger holds this job's lock or has already run this slot. */
+export type CycleOutcome = "ran" | "skipped";
 
 const tasks = new Map<string, ReturnType<typeof cron.schedule>>();
-const running = new Map<string, Promise<void>>();
-
-/** Only accept intervals expressible exactly by a five-field UTC cron. */
-export function intervalCron(minutes: number): string {
-  if (!Number.isInteger(minutes) || minutes < 1) throw new Error("Cron interval must be a positive integer");
-  if (minutes < 60 && 60 % minutes === 0) return `*/${minutes} * * * *`;
-  if (minutes % 60 === 0 && minutes <= 1440 && 24 % (minutes / 60) === 0) return `0 */${minutes / 60} * * *`;
-  throw new Error(`Unsupported cron interval: ${minutes} minutes`);
-}
+const running = new Map<string, Promise<CycleOutcome>>();
+/** Standby jobs the app is currently running because the Cloud Run function has gone quiet. */
+const standingIn = new Set<string>();
 
 async function* scopes() {
   let cursor: TenantScope | undefined;
@@ -31,10 +32,10 @@ async function* scopes() {
  * slot marker suppresses a second instance arriving after the first completes.
  * Redis failure is fail-closed. Pending DB targets are retried next cycle.
  */
-export async function runSchedulerCycle(name: string, minutes: number, work: (slot: number, assertConnected: () => Promise<void>) => Promise<void>): Promise<void> {
-  if (running.has(name)) return;
+export async function runSchedulerCycle(name: string, minutes: number, work: Work): Promise<CycleOutcome> {
+  if (running.has(name)) return "skipped";
   const slot = Math.floor(Date.now() / (minutes * 60_000));
-  const cycle = (async () => {
+  const cycle = (async (): Promise<CycleOutcome> => {
     if (!redis) throw new Error("Scheduler requires Redis");
     const client = await pool.connect();
     let broken = false;
@@ -43,9 +44,9 @@ export async function runSchedulerCycle(name: string, minutes: number, work: (sl
     try {
       await client.query("BEGIN");
       const lock = await client.query("SELECT pg_try_advisory_xact_lock(hashtext($1)) AS locked", [`tsp:scheduler:${name}`]);
-      if (!lock.rows[0]?.locked) return;
+      if (!lock.rows[0]?.locked) return "skipped";
       const claimed = await redis.set(`scheduler:slot:${name}:${slot}`, "1", "EX", Math.max(120, minutes * 120), "NX");
-      if (!claimed) return;
+      if (!claimed) return "skipped";
       const assertConnected = async () => {
         if (broken) throw new Error("Scheduler lock connection lost");
         await client.query("SELECT 1");
@@ -59,6 +60,7 @@ export async function runSchedulerCycle(name: string, minutes: number, work: (sl
         try { await observeSchedulerFinish(name, run, succeeded); }
         catch { console.error("[scheduler:health] Could not record cycle completion"); }
       }
+      return "ran";
     } finally {
       try { await client.query("ROLLBACK"); } catch { broken = true; }
       client.removeListener("error", onError);
@@ -66,46 +68,56 @@ export async function runSchedulerCycle(name: string, minutes: number, work: (sl
     }
   })();
   running.set(name, cycle);
-  try { await cycle; } finally { running.delete(name); }
+  try { return await cycle; } finally { running.delete(name); }
 }
 
-function schedule(name: string, minutes: number, work: (slot: number, assertConnected: () => Promise<void>) => Promise<void>): string {
+/** A standby job runs only when the Cloud Run function has not handled it lately (see execution-health). */
+async function functionHasIt(name: string): Promise<boolean> {
+  const handled = await functionHandledRecently(name);
+  if (handled === standingIn.has(name)) {
+    if (handled) { standingIn.delete(name); console.log(`[scheduler] ${name}: the Cloud Run function is running it again`); }
+    else { standingIn.add(name); console.warn(`[scheduler] ${name}: the Cloud Run function has not run it lately; running it here`); }
+  }
+  return handled;
+}
+
+function schedule(name: string, minutes: number, work: Work, standby = false): string {
   const expression = intervalCron(minutes);
   if (tasks.has(name)) return expression;
   tasks.set(name, cron.schedule(expression, async () => {
-    try { await runSchedulerCycle(name, minutes, work); }
+    try {
+      // Checked before the cycle claims its slot, so standing by never blocks the function's run.
+      if (standby && await functionHasIt(name)) return;
+      await runSchedulerCycle(name, minutes, work);
+    }
     catch (error) { console.error(`[scheduler] ${name} cycle failed:`, error); }
   }, { timezone: "UTC", noOverlap: true }));
   return expression;
 }
 
-export function scheduleActiveUserRefresh(intervalMinutes = 360): string {
-  return schedule("active", intervalMinutes, async (slot, assertConnected) => {
-    for await (const scope of scopes()) {
-      await assertConnected();
-      if (!(await storage.getSchedulerActivity(scope)).active) continue;
-      await enqueueInboxRefresh({ ...scope, priority: "low", triggeredBy: "cron", dedupeKey: `cron:active:${slot}:${scope.tenantId}:${scope.userId}` });
-    }
-  });
+async function refreshActiveUsers(slot: number, assertConnected: () => Promise<void>): Promise<void> {
+  for await (const scope of scopes()) {
+    await assertConnected();
+    if (!(await storage.getSchedulerActivity(scope)).active) continue;
+    await enqueueInboxRefresh({ ...scope, priority: "low", triggeredBy: "cron", dedupeKey: `cron:active:${slot}:${scope.tenantId}:${scope.userId}` });
+  }
 }
 
-export function scheduleTopUserRefresh(intervalMinutes = 30): string {
-  return schedule("top", intervalMinutes, async (slot, assertConnected) => {
-    // Bounded top-k, not an unbounded cross-tenant in-memory result set.
-    const top: Array<TenantScope & { engagement: number }> = [];
-    for await (const scope of scopes()) {
-      await assertConnected();
-      const { engagement } = await storage.getSchedulerActivity(scope);
-      if (engagement <= 0) continue;
-      top.push({ ...scope, engagement });
-      top.sort((a, b) => b.engagement - a.engagement);
-      if (top.length > 50) top.pop();
-    }
-    for (const { tenantId, userId } of top) {
-      await assertConnected();
-      await enqueueInboxRefresh({ tenantId, userId, priority: "high", triggeredBy: "cron", dedupeKey: `cron:top:${slot}:${tenantId}:${userId}` });
-    }
-  });
+async function refreshTopUsers(slot: number, assertConnected: () => Promise<void>): Promise<void> {
+  // Bounded top-k, not an unbounded cross-tenant in-memory result set.
+  const top: Array<TenantScope & { engagement: number }> = [];
+  for await (const scope of scopes()) {
+    await assertConnected();
+    const { engagement } = await storage.getSchedulerActivity(scope);
+    if (engagement <= 0) continue;
+    top.push({ ...scope, engagement });
+    top.sort((a, b) => b.engagement - a.engagement);
+    if (top.length > 50) top.pop();
+  }
+  for (const { tenantId, userId } of top) {
+    await assertConnected();
+    await enqueueInboxRefresh({ tenantId, userId, priority: "high", triggeredBy: "cron", dedupeKey: `cron:top:${slot}:${tenantId}:${userId}` });
+  }
 }
 
 export async function publishDueDrafts(assertConnected: () => Promise<void> = async () => undefined): Promise<void> {
@@ -126,75 +138,52 @@ export async function publishDueDrafts(assertConnected: () => Promise<void> = as
   }
 }
 
-export function schedulePublishRefresh(intervalMinutes = 1): string {
-  return schedule("publish", intervalMinutes, async (_slot, assertConnected) => publishDueDrafts(assertConnected));
+/** What each job does; when and where it runs is in jobs/scheduler-jobs.ts. */
+const SCHEDULER_WORK: Record<SchedulerJobName, Work> = {
+  active: refreshActiveUsers,
+  top: refreshTopUsers,
+  publish: async (_slot, assertConnected) => publishDueDrafts(assertConnected),
+  "email-digest": async (_slot, assertConnected) => (await import("./email-digest")).runEmailDigestCycle(assertConnected),
+  "email-planning": async (_slot, assertConnected) => (await import("./email-planning")).runPlanningEmailCycle(assertConnected),
+  "email-communications": async (_slot, assertConnected) => (await import("./email-communications")).runEmailCommunicationsCycle(assertConnected),
+  "admin-operations": async () => (await import("../services/admin-incidents")).synchronizeIncidents(),
+  "admin-rollups": async (_slot, assertConnected) => (await import("../services/admin-rollups")).collectAdminRollups(assertConnected),
+  "pool-crawl": async (_slot, assertConnected) => (await import("./pool-crawl")).runPoolCrawlCycle(assertConnected),
+};
+
+/**
+ * One run of an external job, for the Cloud Run function. It takes the same lock and slot marker as
+ * an in-process run, so a retried, duplicate or overlapping trigger (or the app still timing the same
+ * job during a cutover) never runs a slot twice.
+ */
+export async function runExternalJob(name: SchedulerJobName, env: NodeJS.ProcessEnv = process.env): Promise<CycleOutcome | "disabled"> {
+  const job = SCHEDULER_JOB_SETTINGS[name];
+  if (!job.external) throw new Error(`Scheduler job ${name} runs only inside the app`);
+  if (!job.enabled(env)) return "disabled";
+  const minutes = job.minutes(env);
+  intervalCron(minutes);
+  const outcome = await runSchedulerCycle(name, minutes, SCHEDULER_WORK[name]);
+  // Only a run that did not fail tells the app to stand down; a failing function leaves the app to run it.
+  try { await noteFunctionHandled(name, minutes); }
+  catch { console.error(`[scheduler] Could not record that the function handled ${name}`); }
+  return outcome;
 }
 
-export function scheduleEmailDigest(): string {
-  return schedule("email-digest", 1, async (_slot, assertConnected) => {
-    const { runEmailDigestCycle } = await import("./email-digest");
-    await runEmailDigestCycle(assertConnected);
-  });
-}
-
-export function scheduleEmailCommunications(): string {
-  return schedule("email-communications", 1, async (_slot, assertConnected) => {
-    const { runEmailCommunicationsCycle } = await import("./email-communications");
-    await runEmailCommunicationsCycle(assertConnected);
-  });
-}
-/** Monday plan, weekly top picks (EMAIL_PLANNING_ENABLED) and watchlist alerts (EMAIL_WATCH_ALERTS_ENABLED); see jobs/email-planning.ts. */
-export function scheduleEmailPlanning(): string {
-  return schedule("email-planning", 1, async (_slot, assertConnected) => {
-    const { runPlanningEmailCycle } = await import("./email-planning");
-    await runPlanningEmailCycle(assertConnected);
-  });
-}
-export function scheduleAdminOperations(): string {
-  return schedule("admin-operations", 1, async () => {
-    const { synchronizeIncidents } = await import("../services/admin-incidents");
-    await synchronizeIncidents();
-  });
-}
-export function scheduleAdminRollups(): string {
-  return schedule("admin-rollups", 15, async (_slot, assertConnected) => {
-    const { collectAdminRollups } = await import("../services/admin-rollups");
-    await collectAdminRollups(assertConnected);
-  });
-}
-
-/** The shared article index: poll due publications, fetch bodies, prune (see jobs/pool-crawl.ts). */
-export function schedulePoolCrawl(intervalMinutes = 15): string {
-  return schedule("pool-crawl", intervalMinutes, async (_slot, assertConnected) => {
-    const { runPoolCrawlCycle } = await import("./pool-crawl");
-    await runPoolCrawlCycle(assertConnected);
-  });
-}
-
-export async function initializeScheduler(): Promise<boolean> {
-  if (process.env.BACKGROUND_JOBS_ENABLED !== "true" || process.env.NODE_ENV !== "production" || process.env.CRON_SCHEDULER !== "true") return false;
-  const active = Number(process.env.CRON_REFRESH_INTERVAL || "360");
-  const top = Number(process.env.CRON_REFRESH_TOPUSERS_INTERVAL || "30");
-  const publish = Number(process.env.CRON_PUBLISH_INTERVAL || "1");
-  const crawl = Number(process.env.POOL_CRAWL_INTERVAL || "15");
+export async function initializeScheduler(env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+  if (env.BACKGROUND_JOBS_ENABLED !== "true" || env.NODE_ENV !== "production" || env.CRON_SCHEDULER !== "true") return false;
+  const standby = new Set(standbyJobs(env));
+  const jobs = [...inProcessJobs(env), ...standby].map(name => ({ name, minutes: SCHEDULER_JOB_SETTINGS[name].minutes(env), work: SCHEDULER_WORK[name] }));
   // Validate everything before registering any task (no half-started scheduler).
-  [active, top, publish, crawl].forEach(intervalCron);
+  jobs.forEach(job => intervalCron(job.minutes));
   if (!redis) throw new Error("Scheduler requires Redis");
-  scheduleActiveUserRefresh(active);
-  scheduleTopUserRefresh(top);
-  schedulePublishRefresh(publish);
-  if (process.env.EMAIL_DIGEST_ENABLED === "true") scheduleEmailDigest();
-  if (process.env.EMAIL_PLANNING_ENABLED === "true" || process.env.EMAIL_WATCH_ALERTS_ENABLED === "true") scheduleEmailPlanning();
-  // Billing outbox recovery is essential, independent of digest/marketing gates.
-  scheduleEmailCommunications();
-  if (process.env.ADMIN_OPERATIONS_ENABLED === "true") scheduleAdminOperations();
-  if (process.env.ADMIN_ROLLUPS_ENABLED === "true") scheduleAdminRollups();
-  if (process.env.POOL_CRAWL_ENABLED !== "false") schedulePoolCrawl(crawl);
+  for (const job of jobs) schedule(job.name, job.minutes, job.work, standby.has(job.name));
+  if (externalScheduler(env)) console.log(`[scheduler] ${[...standby].join(", ") || "No jobs"} run in the Cloud Run function; this app stands in if it stops`);
   return true;
 }
 
 export async function stopScheduler(): Promise<void> {
   for (const task of tasks.values()) await task.stop();
   tasks.clear();
+  standingIn.clear();
   await Promise.allSettled(running.values());
 }
