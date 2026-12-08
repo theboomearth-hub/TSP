@@ -12,7 +12,7 @@ vi.mock("./queue", () => ({ enqueuePublishDraft, enqueueInboxRefresh }));
 vi.mock("node-cron", () => ({ default: { schedule: cronSchedule } }));
 vi.mock("./execution-health", () => ({ observeSchedulerStart: observeStart, observeSchedulerFinish: observeFinish,
   functionHandledRecently: functionHandled, noteFunctionHandled: noteHandled }));
-import { intervalCron, runSchedulerCycle, publishDueDrafts, initializeScheduler, stopScheduler, inProcessJobs, isExternalJob, runExternalJob, standbyJobs } from "./scheduler";
+import { intervalCron, runSchedulerCycle, publishDueDrafts, initializeScheduler, stopScheduler, inProcessJobs, isExternalJob, runExternalJob, standbyJobs, appOnlyJobs } from "./scheduler";
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -30,22 +30,22 @@ describe("scheduler", () => {
     productionScheduler(); vi.stubEnv("ARTICLE_SOURCING_ENABLED", "true");
     vi.stubEnv("EMAIL_DIGEST_ENABLED", "false"); vi.stubEnv("EMAIL_ANNOUNCEMENTS_ENABLED", "false"); vi.stubEnv("EMAIL_WEEKLY_SUMMARY_ENABLED", "false"); vi.stubEnv("POOL_CRAWL_ENABLED", "false");
     expect(await initializeScheduler()).toBe(true);
-    expect(cronSchedule).toHaveBeenCalledTimes(4);
+    expect(cronSchedule).toHaveBeenCalledTimes(5);
   });
   it("times no story jobs without article sourcing: no refreshes, crawl or story digest", async () => {
     productionScheduler(); vi.stubEnv("EMAIL_DIGEST_ENABLED", "true");
-    expect(inProcessJobs()).toEqual(["publish", "email-communications"]);
+    expect(inProcessJobs()).toEqual(["publish", "email-communications", "invitations"]);
     expect(await initializeScheduler()).toBe(true);
-    expect(cronSchedule).toHaveBeenCalledTimes(2);
+    expect(cronSchedule).toHaveBeenCalledTimes(3);
   });
   it("leaves the external jobs to the Cloud Run function, on standby here, and keeps the rest, including admin operations", async () => {
     productionScheduler(); vi.stubEnv("EXTERNAL_SCHEDULER", "true"); vi.stubEnv("ARTICLE_SOURCING_ENABLED", "true");
     vi.stubEnv("ADMIN_OPERATIONS_ENABLED", "true"); vi.stubEnv("ADMIN_ROLLUPS_ENABLED", "true"); vi.stubEnv("POOL_CRAWL_ENABLED", "false");
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     expect(inProcessJobs()).toEqual(["active", "top", "admin-operations"]);
-    expect(standbyJobs()).toEqual(["publish", "email-communications", "admin-rollups"]);
+    expect(standbyJobs()).toEqual(["publish", "email-communications", "admin-rollups", "invitations"]);
     expect(await initializeScheduler()).toBe(true);
-    expect(registered()).toEqual(["0 */6 * * *", "*/30 * * * *", "*/1 * * * *", "*/1 * * * *", "*/1 * * * *", "*/15 * * * *"]);
+    expect(registered()).toEqual(["0 */6 * * *", "*/30 * * * *", "*/1 * * * *", "*/1 * * * *", "*/1 * * * *", "*/15 * * * *", "0 */1 * * *"]);
   });
   it("stands in for the function only while it is quiet, without claiming the slot otherwise", async () => {
     productionScheduler(); vi.stubEnv("EXTERNAL_SCHEDULER", "true");
@@ -73,8 +73,8 @@ describe("scheduler", () => {
     expect(cronSchedule).not.toHaveBeenCalled();
   });
   it("only names functions-side jobs as external, never prototype keys or app-only jobs", () => {
-    for (const name of ["publish", "email-communications", "admin-rollups"]) expect(isExternalJob(name)).toBe(true);
-    for (const name of ["active", "top", "pool-crawl", "email-digest", "email-planning", "admin-operations", "toString", "__proto__", "", 1, undefined]) expect(isExternalJob(name)).toBe(false);
+    for (const name of ["publish", "email-communications", "email-planning", "admin-rollups", "invitations"]) expect(isExternalJob(name)).toBe(true);
+    for (const name of ["active", "top", "pool-crawl", "email-digest", "admin-operations", "toString", "__proto__", "", 1, undefined]) expect(isExternalJob(name)).toBe(false);
   });
   it("runs an external job under the same lock and slot marker, and reports a turned-off job", async () => {
     storage.getSchedulerScopes.mockResolvedValue([]);
@@ -100,6 +100,19 @@ describe("scheduler", () => {
     expect(await initializeScheduler()).toBe(false);
     expect(cronSchedule).not.toHaveBeenCalled();
   });
+  it("with the app's scheduler off (billed per request), warns about turned-on jobs no function runs", async () => {
+    vi.stubEnv("NODE_ENV", "production"); vi.stubEnv("BACKGROUND_JOBS_ENABLED", "false"); vi.stubEnv("CRON_SCHEDULER", "false");
+    vi.stubEnv("EMAIL_PLANNING_ENABLED", "true"); vi.stubEnv("ADMIN_ROLLUPS_ENABLED", "true");
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(appOnlyJobs()).toEqual([]);
+    expect(await initializeScheduler()).toBe(false);
+    expect(warned).not.toHaveBeenCalled();
+    vi.stubEnv("ADMIN_OPERATIONS_ENABLED", "true");
+    expect(appOnlyJobs()).toEqual(["admin-operations"]);
+    expect(await initializeScheduler()).toBe(false);
+    expect(warned).toHaveBeenCalledWith(expect.stringContaining("admin-operations turned on, but only an always-on app runs them"));
+    expect(cronSchedule).not.toHaveBeenCalled();
+  });
   it.each([[1, "*/1 * * * *"], [30, "*/30 * * * *"], [60, "0 */1 * * *"], [360, "0 */6 * * *"], [1440, "0 */24 * * *"]])("maps %i minutes to valid cadence", (minutes, expression) => {
     expect(intervalCron(Number(minutes))).toBe(expression);
   });
@@ -107,7 +120,7 @@ describe("scheduler", () => {
   it("registers each task only once with UTC and local no-overlap", async () => {
     productionScheduler(); vi.stubEnv("ARTICLE_SOURCING_ENABLED", "true"); vi.stubEnv("POOL_CRAWL_ENABLED", "false");
     await initializeScheduler(); await initializeScheduler();
-    expect(cronSchedule).toHaveBeenCalledTimes(4);
+    expect(cronSchedule).toHaveBeenCalledTimes(5);
     expect(cronSchedule).toHaveBeenCalledWith("0 */6 * * *", expect.any(Function), { timezone: "UTC", noOverlap: true });
   });
   it("does not run while another instance holds the transaction lock", async () => {

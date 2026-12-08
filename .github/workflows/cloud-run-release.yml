@@ -374,6 +374,17 @@ jobs:
           }
           trap rollback ERR
 
+          # Billed per request (CLOUD_TASKS_JOBS set by scripts/functions.sh app-request-only), the
+          # functions do the background work and the final revision keeps workers and timers off.
+          request_only="$(gcloud run services describe "$SERVICE" \
+            --project "$PROJECT_ID" --region "$REGION" --format=json \
+            | jq -r '[.spec.template.spec.containers[0].env[]? | select(.name == "CLOUD_TASKS_JOBS") | .value // ""] | first // ""')"
+          if [[ -n "$request_only" ]]; then
+            job_settings="INVITATIONS_ENABLED=true"
+          else
+            job_settings="BACKGROUND_JOBS_ENABLED=true,CRON_SCHEDULER=true,INVITATIONS_ENABLED=true"
+          fi
+
           gcloud run services update-traffic "$SERVICE" \
             --project "$PROJECT_ID" --region "$REGION" \
             --to-revisions "$candidate_revision=100" --quiet
@@ -384,7 +395,7 @@ jobs:
             --image "${{ steps.release.outputs.image }}" \
             --no-traffic \
             --revision-suffix "$final_suffix" \
-            --update-env-vars BACKGROUND_JOBS_ENABLED=true,CRON_SCHEDULER=true,INVITATIONS_ENABLED=true \
+            --update-env-vars "$job_settings" \
             --quiet
 
           gcloud run services update-traffic "$SERVICE" \

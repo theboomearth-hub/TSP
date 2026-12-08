@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "NODE_ENV=development tsx server/index.ts",
     "build": "tsx script/build.ts",
-    "build:scheduler-function": "tsx script/build-scheduler-function.ts",
+    "build:functions": "tsx script/build-functions.ts",
     "start": "NODE_ENV=production node dist/index.cjs",
     "check": "tsc",
     "db:push": "echo 'db:push can DROP RLS policies (see migrations/README.md). Use db:migrate. To override: npx drizzle-kit push' && exit 1",

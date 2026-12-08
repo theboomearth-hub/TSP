@@ -120,8 +120,9 @@ export function registerBillingRoutes(app: Express) {
     try {
       const { tenant: scope } = authedOf(req);
       const updated = await billingRepository.cancel(scope.tenantId);
+      // Sent before answering: with CPU billed per request, work left running after the answer stalls.
+      await sendAppEmail({ type: "subscription_cancelled", recipient: authedOf(req).dbUser.email, recipientName: authedOf(req).dbUser.name, userId: authedOf(req).dbUser.id, ...emailTemplates.subscriptionCancelled(updated.currentPeriodEnd ?? null), required: true, dedupeKey: `subscription-cancelled:${updated.id}` }).catch(() => console.error("Failed to send cancellation email"));
       res.json({ success: true, subscription: updated });
-      void sendAppEmail({ type: "subscription_cancelled", recipient: authedOf(req).dbUser.email, recipientName: authedOf(req).dbUser.name, userId: authedOf(req).dbUser.id, ...emailTemplates.subscriptionCancelled(updated.currentPeriodEnd ?? null), required: true, dedupeKey: `subscription-cancelled:${updated.id}` }).catch(() => console.error("Failed to send cancellation email"));
     } catch (error) {
       fail(res, error, "Provider cancellation could not be confirmed. Please retry or contact support.");
     }

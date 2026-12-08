@@ -11,6 +11,7 @@ import { CrawlError, sourceFailureBody } from "../services/crawlerFetch";
 import { resolveTenantContext } from "../services/tenancy";
 import { can } from "../services/permissions";
 import { assertGenerationAdmission, generationAccessFailure, generationOperationId, runGeneration } from "../services/generation-quota";
+import { cloudTasksSettings, dispatchTask, tasksFor } from "./cloud-tasks";
 
 // Bump whenever prompts, evidence selection, or response semantics change.
 export const EDITORIAL_VERSION = "grounded-editorial-v6-gemini-pro";
@@ -104,7 +105,8 @@ return 1`,
 };
 
 type Store = Pick<Redis, "eval" | "hgetall" | "get">;
-type WorkQueue = Pick<Bull.Queue<{ id: string }>, "add">;
+/** Where an admitted job is sent to run: a Bull queue, or Cloud Tasks to the worker function. */
+type WorkQueue = { add(data: { id: string }, options?: Bull.JobOptions): Promise<unknown> };
 const authorize = async (scope: TenantScope) => {
   const actor = await resolveTenantContext(scope.userId, scope.tenantId);
   return Boolean(actor && can(actor, "generation:create:own"));
@@ -269,6 +271,14 @@ export function initializeEditorialJobs() {
       return undefined;
     }
   }
+  if (tasksFor("editorial")) {
+    cloudTasksSettings();
+    // The tsp-worker function runs each job (processEditorialJob); this app only admits and reports.
+    // Re-sending the same ID is refused by name, like re-adding a Bull job.
+    jobs = new EditorialJobs(redis, { add: async ({ id }) => dispatchTask("editorial", id, { id }) });
+    console.log("[editorial] Jobs are sent to the worker function through Cloud Tasks");
+    return jobs;
+  }
   const name = editorialQueueName(environment, identity);
   queue = new Bull(name, { ...options,
     createClient: (type, config) => {
@@ -292,6 +302,17 @@ export function initializeEditorialJobs() {
     });
   }
   return jobs;
+}
+
+/**
+ * Runs one admitted job in the tsp-worker function (a Cloud Tasks delivery). The Redis record holds the
+ * input and fences it: only the first delivery claims a queued job, so a repeat does nothing. The
+ * outcome, success or failure, is written to the record that the author's browser reads.
+ */
+export async function processEditorialJob(id: string): Promise<void> {
+  if (!redis) throw new Error("Editorial jobs need Redis");
+  const worker = new EditorialJobs(redis, { add: async () => { throw new Error("The worker function does not admit editorial jobs"); } });
+  await worker.process(id);
 }
 
 export async function closeEditorialJobs() {

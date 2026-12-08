@@ -17,6 +17,7 @@ vi.mock("bull", async importOriginal => {
 vi.mock("../services/generation-quota", () => ({ assertGenerationAdmission: vi.fn(), generationAccessFailure: () => undefined,
   generationOperationId: (id: string) => id, runGeneration: vi.fn(async (_scope, _id, _kind, _input, _signal, work) => work()) }));
 vi.mock("../services/editorial-request", () => ({ executeEditorialRequest: vi.fn() }));
+vi.mock("./cloud-tasks", async original => ({ ...await original<typeof import("./cloud-tasks")>(), dispatchTask: vi.fn() }));
 vi.mock("../services/tenancy", () => ({ resolveTenantContext: vi.fn() }));
 import { EditorialJobs, editorialInputHash, editorialQueueName, initializeEditorialJobs, getEditorialJobs, closeEditorialJobs, EDITORIAL_VERSION, EDITORIAL_INPUT_TTL, EDITORIAL_RESULT_TTL, EDITORIAL_DEADLINE_MS } from "./editorial";
 import { buildEvidenceBrief } from "../services/editorialEvidence";
@@ -24,6 +25,7 @@ import { CrawlError } from "../services/crawlerFetch";
 import { executeEditorialRequest, type PreparedEditorialRequest } from "../services/editorial-request";
 import { assertGenerationAdmission, runGeneration } from "../services/generation-quota";
 import * as ai from "../services/openRouter";
+import { dispatchTask } from "./cloud-tasks";
 
 const scope = { tenantId: "tenant-a", userId: "user-a" };
 const prepared: PreparedEditorialRequest = { input: { requestIntent: randomUUID(), title: "Pilot", content: "The publisher reports a successful trial in thirty stores.", media: [], selectedPlatforms: ["linkedin", "medium"], format: "short-post" }, options: { voice: "Saved voice", scope: { tenantId: scope.tenantId }, format: "short-post" } };
@@ -216,6 +218,28 @@ describe("editorial queue initialization", () => {
     expect(Bull).toHaveBeenCalledExactlyOnceWith(name, expect.any(Object));
     expect(name).toMatch(/^editorial_generation-production-[a-f0-9]{12}$/);
     expect(queue.process).toHaveBeenCalledExactlyOnceWith(2, expect.any(Function));
+  });
+
+  it("with Cloud Tasks, joins no Bull queue and sends each admitted job to the worker function", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("CLOUD_TASKS_JOBS", "editorial"); vi.stubEnv("CLOUD_TASKS_PROJECT", "tsp"); vi.stubEnv("CLOUD_TASKS_LOCATION", "asia-south1");
+    vi.stubEnv("CLOUD_TASKS_WORKER_URL", "https://tsp-worker.example.test"); vi.stubEnv("CLOUD_TASKS_INVOKER", "invoker@tsp.iam.gserviceaccount.com");
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const jobs = initializeEditorialJobs();
+    expect(jobs).toBeInstanceOf(EditorialJobs);
+    expect(Bull).not.toHaveBeenCalled();
+    expect(queue.process).not.toHaveBeenCalled();
+    const id = randomUUID();
+    await (jobs as unknown as { queue: { add(data: { id: string }): Promise<unknown> } }).queue.add({ id });
+    expect(dispatchTask).toHaveBeenCalledExactlyOnceWith("editorial", id, { id });
+  });
+
+  it("refuses to start with Cloud Tasks only half set up", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("CLOUD_TASKS_JOBS", "editorial");
+    expect(initializeEditorialJobs).toThrow("CLOUD_TASKS_PROJECT, CLOUD_TASKS_LOCATION, CLOUD_TASKS_WORKER_URL, CLOUD_TASKS_INVOKER must be set");
+    expect(getEditorialJobs()).toBeUndefined();
+    expect(Bull).not.toHaveBeenCalled();
   });
 
   it("does not swallow configuration errors originating outside the development identity lookup", () => {

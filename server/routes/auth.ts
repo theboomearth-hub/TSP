@@ -77,9 +77,10 @@ export function registerAuthRoutes(app: Express) {
       await adoptBrowserTimezone(userId, timeZone)
         .catch((err) => console.error("Failed to store the browser time zone:", err instanceof Error ? err.message : err));
       
-      // Send industry-customized welcome email
+      // Send industry-customized welcome email, before answering: with CPU billed per request,
+      // work left running after the answer stalls.
       if (updatedUser?.email) {
-        sendAppEmail({ type: "welcome", recipient: updatedUser.email, recipientName: firstName, userId: updatedUser.id, ...emailTemplates.welcome(industryDisplayName(updatedUser.industry)), dedupeKey: `welcome:${updatedUser.id}` }).catch((err) => console.error("Failed to send welcome email:", err));
+        await sendAppEmail({ type: "welcome", recipient: updatedUser.email, recipientName: firstName, userId: updatedUser.id, ...emailTemplates.welcome(industryDisplayName(updatedUser.industry)), dedupeKey: `welcome:${updatedUser.id}` }).catch((err) => console.error("Failed to send welcome email:", err));
       }
       
       res.json(toSafeUser(updatedUser));

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { packageName, runtimePackages } from "./build-scheduler-function";
+import { packageName, runtimePackages } from "./build-functions";
 
-describe("scheduler function packaging", () => {
+describe("function packaging", () => {
   it("lists each external package once, by package name, without Node built-ins", () => {
     expect(runtimePackages([
       { path: "bull", external: true }, { path: "@sentry/node", external: true }, { path: "@sentry/node/preload", external: true },

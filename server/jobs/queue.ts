@@ -5,6 +5,7 @@ import { redis } from "../lib/redis";
 import { createRedisClient, queuePrefix } from "../lib/redis-options";
 import type { PublishDraftJobData } from "./handlers/publish-draft";
 import type { InboxRefreshResult } from "@shared/inbox-refresh";
+import { cloudTasksSettings, dispatchTask, tasksFor } from "./cloud-tasks";
 
 /**
  * Configuration for enqueueing an inbox refresh job.
@@ -117,7 +118,11 @@ async function enqueueWithDeadline<T>(operation: Promise<T>): Promise<T> {
  * Returns undefined if Redis is not configured (local dev fallback).
  */
 export function initializeQueues(): Bull.Queue<InboxRefreshJobData> | undefined {
-  if (inboxRefreshQueue && publishDraftQueue) return inboxRefreshQueue;
+  // An incomplete Cloud Tasks setup must stop startup, not fail the first publish.
+  cloudTasksSettings();
+  // Publishing sent through Cloud Tasks (server/jobs/cloud-tasks.ts) needs no Bull queue.
+  const publishOnBull = !tasksFor("publish");
+  if (inboxRefreshQueue && (publishDraftQueue || !publishOnBull)) return inboxRefreshQueue;
   if (!redis) {
     if (backgroundJobsRequired()) {
       throw new Error("REDIS_URL must be configured when BACKGROUND_JOBS_ENABLED=true in production");
@@ -133,13 +138,13 @@ export function initializeQueues(): Bull.Queue<InboxRefreshJobData> | undefined 
     // Redis provider that requires a password or TLS (e.g. Redis Cloud).
     const redisUrl = process.env.REDIS_URL || "redis://localhost:6379";
     inboxRefreshQueue = new Bull<InboxRefreshJobData>("inbox_refresh", queueOptions(redisUrl));
-    publishDraftQueue = new Bull<PublishDraftJobData>("publish_draft", queueOptions(redisUrl));
+    if (publishOnBull) publishDraftQueue = new Bull<PublishDraftJobData>("publish_draft", queueOptions(redisUrl));
     
     let lastErrorLog = 0;
     let errorCount = 0;
     const ERROR_LOG_INTERVAL_MS = 30_000; // Log errors max once per 30s
     
-    for (const queue of [inboxRefreshQueue, publishDraftQueue]) {
+    for (const queue of [inboxRefreshQueue, publishDraftQueue].filter(Boolean) as Bull.Queue[]) {
       queue.on("error", () => {
         const now = Date.now();
         errorCount++;
@@ -153,7 +158,7 @@ export function initializeQueues(): Bull.Queue<InboxRefreshJobData> | undefined 
     }
 
     console.log("[queue] Inbox refresh queue initialized");
-    console.log("[queue] Publish draft queue initialized");
+    console.log(publishOnBull ? "[queue] Publish draft queue initialized" : "[queue] Publishing is sent to the worker function through Cloud Tasks");
     return inboxRefreshQueue;
   } catch {
     console.error("[queue] Failed to initialize queue");
@@ -162,13 +167,19 @@ export function initializeQueues(): Bull.Queue<InboxRefreshJobData> | undefined 
   }
 }
 
+/** Whether publish work can be admitted: a Bull queue here, or Cloud Tasks to the worker function. */
+export function publishDispatchAvailable(): boolean {
+  return Boolean(publishDraftQueue) || tasksFor("publish");
+}
+
 export async function getQueueHealth() {
   if (!redis) return { configured: false, reachable: false, queuesReady: false };
+  const queuesReady = Boolean(inboxRefreshQueue && publishDispatchAvailable());
   try {
     const response = await redis.ping();
-    return { configured: true, reachable: response === "PONG", queuesReady: Boolean(inboxRefreshQueue && publishDraftQueue) };
+    return { configured: true, reachable: response === "PONG", queuesReady };
   } catch {
-    return { configured: true, reachable: false, queuesReady: Boolean(inboxRefreshQueue && publishDraftQueue) };
+    return { configured: true, reachable: false, queuesReady };
   }
 }
 
@@ -285,13 +296,24 @@ export function getPublishDraftQueue(): Bull.Queue<PublishDraftJobData> | undefi
  * Returns the job ID if queue is available, or null if queue is disabled.
  */
 export async function enqueuePublishDraft(config: PublishDraftJobData): Promise<string | null> {
+  const jobId = `${config.tenantId}:${config.draftId}:${config.draftScheduleTargetId ?? config.draftScheduleId}:${config.attemptNumber ?? 1}`;
+  if (tasksFor("publish")) {
+    try {
+      // The same job ID names the task, so the scheduler re-finding a due target each minute adds nothing.
+      await dispatchTask("publish", jobId, { data: config });
+      console.log("[queue] Publish draft admitted to the worker function");
+      return jobId;
+    } catch {
+      console.error("[queue] Failed to send publish task");
+      throw new QueueUnavailableError();
+    }
+  }
   const queue = getPublishDraftQueue();
   if (!queue) {
     return disabledQueue();
   }
 
   try {
-    const jobId = `${config.tenantId}:${config.draftId}:${config.draftScheduleTargetId ?? config.draftScheduleId}:${config.attemptNumber ?? 1}`;
     const job = await enqueueWithDeadline(queue.add(config, {
       priority: 5, // Normal priority for publications
       jobId,

@@ -7,13 +7,44 @@ vi.mock("../lib/redis", async (original) => ({ ...await original<typeof import("
 vi.mock("bull", () => ({ default: class { constructor(...args: unknown[]) { bull(...args); } add = add; getJob = getJob; process = processJob; on = vi.fn(); close = vi.fn(); } }));
 vi.mock("./handlers/inbox-refresh", () => ({ handleInboxRefresh: vi.fn() }));
 vi.mock("./handlers/publish-draft", () => ({ handlePublishDraft: vi.fn() }));
-import { initializeQueues, closeQueues, enqueuePublishDraft, enqueueInboxRefresh, queueOptions } from "./queue";
+vi.mock("./cloud-tasks", async original => ({ ...await original<typeof import("./cloud-tasks")>(), dispatchTask: vi.fn() }));
+import { initializeQueues, closeQueues, enqueuePublishDraft, enqueueInboxRefresh, queueOptions, getQueueHealth, publishDispatchAvailable, QueueUnavailableError } from "./queue";
+import { dispatchTask } from "./cloud-tasks";
 import { registerJobHandlers } from "./index";
 import { redisOptions } from "../lib/redis";
 
 beforeEach(() => { vi.clearAllMocks(); redisState.enabled = true; vi.stubEnv("NODE_ENV", "test"); add.mockResolvedValue({ id: "job" }); });
 afterEach(async () => { await closeQueues(); vi.unstubAllEnvs(); vi.useRealTimers(); });
 const data = { tenantId: "t", userId: "u", draftId: "d", draftScheduleId: "s", draftScheduleTargetId: "target", platform: "twitter", publishAt: new Date(0), attemptNumber: 1 };
+
+describe("publishing through Cloud Tasks", () => {
+  const tasks = () => {
+    vi.stubEnv("CLOUD_TASKS_JOBS", "publish"); vi.stubEnv("CLOUD_TASKS_PROJECT", "tsp"); vi.stubEnv("CLOUD_TASKS_LOCATION", "asia-south1");
+    vi.stubEnv("CLOUD_TASKS_WORKER_URL", "https://tsp-worker.example.test"); vi.stubEnv("CLOUD_TASKS_INVOKER", "invoker@tsp.iam.gserviceaccount.com");
+  };
+  it("creates no publish queue, and sends each target to the worker under its stable job ID", async () => {
+    tasks();
+    vi.mocked(dispatchTask).mockResolvedValue("created");
+    initializeQueues(); initializeQueues();
+    expect(bull.mock.calls.map(([name]) => name)).toEqual(["inbox_refresh"]);
+    expect(publishDispatchAvailable()).toBe(true);
+    expect((await getQueueHealth()).queuesReady).toBe(true);
+    await expect(enqueuePublishDraft(data)).resolves.toBe("t:d:target:1");
+    expect(dispatchTask).toHaveBeenCalledExactlyOnceWith("publish", "t:d:target:1", { data });
+    expect(add).not.toHaveBeenCalled();
+  });
+  it("treats a refused task as a queue outage: the post stays saved for the next run", async () => {
+    tasks();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.mocked(dispatchTask).mockRejectedValue(new Error("HTTP 503"));
+    await expect(enqueuePublishDraft(data)).rejects.toBeInstanceOf(QueueUnavailableError);
+  });
+  it("refuses to start with Cloud Tasks only half set up", () => {
+    vi.stubEnv("CLOUD_TASKS_JOBS", "publish");
+    expect(() => initializeQueues()).toThrow("must be set too");
+    expect(bull).not.toHaveBeenCalled();
+  });
+});
 
 describe("queue reliability", () => {
   it.each([undefined, "true", "false"])("only disables consumers for an explicit false flag (%s), preserving producers", async flag => {

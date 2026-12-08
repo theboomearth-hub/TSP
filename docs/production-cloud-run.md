@@ -22,12 +22,17 @@ documents, which has been retired.
   variables. `DATABASE_URL` points to Neon project `bitter-queen-12361026`
   (endpoint `ep-wandering-haze-b3gbbgun`, pooled). `REDIS_URL` points to the
   Redis Cloud database `tsp-production`.
-- Service settings: minimum and maximum 1 instance, CPU always allocated,
-  `BACKGROUND_JOBS_ENABLED=true`, `CRON_SCHEDULER=true`. With one instance
-  there is exactly one scheduler. `EMAIL_DIGEST_ENABLED` is unset, so digest
-  emails are off. With `EXTERNAL_SCHEDULER=true`, the publishing, email and
-  rollup jobs run in the `tsp-scheduler` Cloud Run function instead (see
-  [Scheduler function](#scheduler-function)).
+- Service settings, two modes (see
+  [Background work in Cloud Run functions](#background-work-in-cloud-run-functions)):
+  - **Billed per request** (the goal): no minimum instance, CPU only while a
+    request runs, at most 2 instances. `BACKGROUND_JOBS_ENABLED=false`,
+    `CRON_SCHEDULER=false`; the timed jobs run in the `tsp-scheduler` function,
+    and publishing and Compose generation in the `tsp-worker` function.
+  - **Always on** (as deployed until that switch): minimum and maximum 1
+    instance, CPU always allocated, `BACKGROUND_JOBS_ENABLED=true`,
+    `CRON_SCHEDULER=true`. With one instance there is exactly one scheduler.
+  `EMAIL_DIGEST_ENABLED` needs article sourcing, which is off, so digest emails
+  are off.
 - The shared article index crawl (`jobs/pool-crawl.ts`) runs under the same
   scheduler every `POOL_CRAWL_INTERVAL` minutes (default 15) unless
   `POOL_CRAWL_ENABLED=false`, and only with `ARTICLE_SOURCING_ENABLED=true`. Its log line is `[pool-crawl] N publications
@@ -44,9 +49,12 @@ documents, which has been retired.
   analytics). Remove the variable, or set it to `true`, to restore Free-plan
   limits. The per-hour anti-abuse rate limits still apply.
 
-CPU must stay always allocated. With request-only CPU, an idle instance cannot
-keep its Redis connections alive, so background jobs stall and scheduled posts
-do not publish.
+While the app runs its own workers (always-on mode), CPU must stay always
+allocated: with request-only CPU, an idle instance cannot keep its Redis
+connections alive, so background jobs stall and scheduled posts do not publish.
+Billed per request, the app runs no workers or timers, so nothing needs CPU
+between requests; a route must finish its work, emails included, before it
+answers.
 
 ## Deploy
 
@@ -191,6 +199,10 @@ traffic. The final revision inherits that template; `PRODUCTION_ALLOWED_ORIGINS`
 is a validation input and does not update Cloud Run. Do not carry the
 candidate-only allowlist into production.
 
+Billed per request, the final revision keeps the service's own settings
+(workers and timers off, CPU only during requests): leave out the
+`--update-env-vars` line below. Always on, keep it.
+
 ```bash
 gcloud run services update-traffic tsp-app --region asia-south1 --to-revisions "$CANDIDATE=100"
 gcloud run deploy tsp-app --region asia-south1 --image "$IMAGE" --no-traffic \
@@ -202,99 +214,124 @@ E2E_BASE_URL=https://www.thesocialpundit.com E2E_API_BASE_URL=https://www.thesoc
   pnpm exec playwright test --config=playwright.deployment.config.ts
 ```
 
-## Scheduler function
+## Background work in Cloud Run functions
 
-The publishing, email and rollup jobs run in a Cloud Run function,
-**`tsp-scheduler`** (asia-south1), not in the `tsp-app` container. Cloud
-Scheduler calls it once per job, on the job's UTC schedule:
+Everything the app does outside a request runs in two Cloud Run functions, so
+`tsp-app` can bill only while it answers requests and keep no instance when
+idle. Both run the app's own code and are deployed from the release commit by
+`scripts/functions.sh`.
 
-| Cloud Scheduler job | Schedule (UTC) | What the run does |
+| Function | Called by | Runs |
 | --- | --- | --- |
-| `tsp-scheduler-publish` | every minute (`CRON_PUBLISH_INTERVAL`) | Queues the posts that are due |
-| `tsp-scheduler-email-communications` | every minute | Billing and account emails, delivery recovery |
-| `tsp-scheduler-admin-rollups` | every 15 minutes, only with `ADMIN_ROLLUPS_ENABLED=true` | Admin statistics |
+| `tsp-scheduler` | Cloud Scheduler, one trigger per job (UTC) | `publish` (every minute; finds due posts and sends each to the worker), `email-communications` (every minute; billing and account emails, delivery recovery), `invitations` (hourly retention cleanup), `email-planning` (every minute, only with `EMAIL_PLANNING_ENABLED` or `EMAIL_WATCH_ALERTS_ENABLED`), `admin-rollups` (every 15 minutes, only with `ADMIN_ROLLUPS_ENABLED`) |
+| `tsp-worker` | Cloud Tasks queues `tsp-publish` and `tsp-editorial` | One publish target, or one Compose generation, per request |
 
-The function finds due work and queues it. The publishing workers still run in
-`tsp-app`, so the service keeps its one always-on instance. `admin-operations`
-and `email-planning` stay in the app: admin-operations reports the AI health
-that only the app's own process sees. The story jobs (`active`, `top`,
-`pool-crawl`, `email-digest`) run in the app, and only with
-`ARTICLE_SOURCING_ENABLED=true`.
-
-- **Code.** The function runs the app's own job code
-  (`server/functions/scheduler.ts`; the job list is `server/jobs/scheduler-jobs.ts`),
-  built by `npm run build:scheduler-function`. Deploy it from the same commit
-  as the app release.
-- **Configuration.** `scripts/scheduler-function.sh` copies it from the live
-  `tsp-app` service: the `DATABASE_URL`, `REDIS_URL` and `RESEND_API_KEY`
-  secrets, and the plain settings the jobs read (`APP_URL`, `RESEND_FROM_EMAIL`,
-  `PUBLISHING_MODE` and the job flags). Run `deploy` again after changing any of
-  them on the app.
-- **Access.** The function refuses unauthenticated calls; only the
-  `tsp-scheduler-invoker` service account may call it. It runs as
-  `tsp-scheduler-runtime`, which can read only those three secrets.
-- **Limits.** One instance at most (an instance holds 3 of the Redis Cloud
-  plan's 30 connections), 10 concurrent requests, 300 s timeout, 1 vCPU, 512 MiB.
-- **No double runs.** Every run takes the same Postgres lock and Redis slot
-  marker as an in-app run, so a retried or duplicate trigger, or the app running
-  the same job, never runs a slot twice.
-- **Standby.** `EXTERNAL_SCHEDULER=true` on `tsp-app` hands these jobs to the
-  function, and the app keeps them on standby. Each function run that does not
-  fail leaves a mark in Redis (`bull:scheduler:function:<job>`) for three
-  intervals, at least five minutes. If the mark lapses because the function
-  stopped, failed or its triggers were paused, the app runs the job itself and
-  logs `the Cloud Run function has not run it lately; running it here`, then
-  `the Cloud Run function is running it again` once it recovers.
-- **Health.** Runs record the same scheduler health as before, so the admin
-  page is unchanged; `/api/diagnostics` shows `externalScheduler`. The function
-  logs `[scheduler-fn] publish ran in 58ms`, `skipped` (another run had the
-  slot), `disabled`, or `failed` with HTTP 500.
+- **Code.** `server/functions/scheduler.ts` (job list:
+  `server/jobs/scheduler-jobs.ts`) and `server/functions/worker.ts`, built by
+  `npm run build:functions` into `dist-functions/`.
+- **Sending work.** With `CLOUD_TASKS_JOBS=editorial,publish`, the app (and the
+  scheduler, for due posts) creates a Cloud Task for each job instead of adding
+  it to a Bull queue (`server/jobs/cloud-tasks.ts`). The task is named after the
+  job, so sending it twice adds nothing. A refused task is a queue outage: the
+  user gets "try again", and a scheduled post stays saved for the next minute.
+- **Retries.** `tsp-publish`: 3 attempts, 10–120 s backoff, 4 at a time. The
+  database claim lets one delivery publish a target; a send the provider did
+  not confirm is never resent (the author is asked, as before).
+  `tsp-editorial`: 1 attempt, 10 at a time; the job fails on its own after
+  300 s, and a repeated delivery finds it already claimed, so a paid AI request
+  never runs twice.
+- **Configuration.** Copied from the live `tsp-app` service on every `deploy`:
+  the scheduler gets only the secrets and settings its jobs read; the worker
+  gets all of the app's secrets and settings except those that would start
+  workers or timers. Run `deploy` again after changing any setting on the app.
+- **Access.** Neither function accepts unauthenticated calls; only
+  `tsp-scheduler-invoker` may call them, and Cloud Scheduler and Cloud Tasks
+  send its token. `tsp-scheduler-runtime` and `tsp-worker-runtime` read only the
+  secrets their function uses. The app's account and the scheduler's may add
+  tasks and send them as the invoker.
+- **Limits.** Scheduler: 1 instance, 512 MiB, 300 s. Worker: up to 2 instances,
+  10 requests each, 1 GiB, 360 s. Neither keeps an idle instance.
+- **No double runs.** Every timed run takes the same Postgres lock and Redis
+  slot marker as an in-app run, so a retried or duplicate trigger never runs a
+  slot twice.
+- **Logs.** `[scheduler-fn] publish ran in 58ms` (or `skipped`, `disabled`,
+  `failed` with HTTP 500); `[worker] publish linkedin published in 900ms
+  (attempt 1)`, `[worker] editorial job finished in 6000ms`. `status` shows
+  both functions, the triggers, the queues, tsp-app's billing mode and the
+  last hour of these lines.
+- **Jobs only an always-on app runs.** `admin-operations` (it reports the AI
+  health that only the app's own process sees) and the article-sourcing jobs.
+  Billed per request, the app logs `[scheduler] ... turned on, but only an
+  always-on app runs them` if one of them is enabled.
 
 ### One-time setup
 
-Billing must be on. Functions are built by Cloud Build, so this enables it:
+Billing must be on: functions are built by Cloud Build. Safe to run again.
 
 ```bash
-ACCOUNT=hello@thesocialpundit.com scripts/scheduler-function.sh setup
+ACCOUNT=hello@thesocialpundit.com scripts/functions.sh setup
 ```
 
-It enables the Cloud Functions, Cloud Build, Cloud Scheduler, Cloud Run and
-Artifact Registry APIs, creates the two service accounts and lets the runtime
-account read the three secrets.
+It enables the Cloud Functions, Cloud Build, Cloud Scheduler, Cloud Tasks,
+Cloud Run and Artifact Registry APIs; creates `tsp-scheduler-runtime`,
+`tsp-worker-runtime` and `tsp-scheduler-invoker`; grants each runtime account
+its secrets; creates or updates the two task queues; and lets the app's account
+(and the scheduler's, for publishing) add tasks and send them as the invoker.
 
 ### First rollout
 
-1. With a release of this code ready (candidate checked, migrations applied),
-   deploy the function with its triggers paused, run each job once, and check
-   the logs say `ran` or `skipped`:
+1. Release this code to tsp-app as usual, still always on (candidate checked,
+   migrations applied, final revision with workers on).
+2. Deploy both functions with the triggers paused, run each timed job once, and
+   check the logs say `ran` or `skipped`:
    ```bash
-   ACCOUNT=hello@thesocialpundit.com scripts/scheduler-function.sh deploy --paused
-   ACCOUNT=hello@thesocialpundit.com scripts/scheduler-function.sh run
-   ACCOUNT=hello@thesocialpundit.com scripts/scheduler-function.sh status
+   ACCOUNT=hello@thesocialpundit.com scripts/functions.sh deploy --paused
+   ACCOUNT=hello@thesocialpundit.com scripts/functions.sh run
+   ACCOUNT=hello@thesocialpundit.com scripts/functions.sh status
    ```
-2. `resume` the triggers. The app is still running the same jobs; the locks
-   let only one run each slot.
-3. Promote the release with `EXTERNAL_SCHEDULER=true` added to the final
-   deploy's `--update-env-vars`. Later deploys keep it, because
-   `--update-env-vars` changes only the variables it names.
-4. Check that a scheduled test post publishes on time, and that the app logs
-   `publish, email-communications, admin-rollups run in the Cloud Run function`
-   without standby warnings.
+3. `resume` the triggers. Due posts now go to the worker; the app still runs
+   the same timed jobs, and the locks let only one run each slot.
+4. Switch the app to billing per request:
+   ```bash
+   ACCOUNT=hello@thesocialpundit.com scripts/functions.sh app-request-only
+   ```
+   This makes a settings-only revision of the serving image with Cloud Tasks
+   on, workers and timers off, `EXTERNAL_SCHEDULER=true`, CPU only during
+   requests, no minimum instance and at most 2, and sends it all traffic.
+5. Check: `/readyz` through the domain; a Compose generation finishes and
+   survives a page reload; "Publish now" and a scheduled test post both publish
+   on time; `status` shows `[worker]` lines and no failures.
 
 ### Each release
 
 After migrations and before promoting, run `deploy` (without `--paused`;
-existing triggers keep their state) from the release commit. During the
-handover the function keeps queueing due posts; they publish as soon as the
-final revision's workers start.
+existing triggers keep their state) from the release commit. Promote without
+`--update-env-vars` so the final revision keeps workers and timers off.
+Generation jobs admitted in the minute between the worker and the app changing
+version may fail with "try again" if the release changes the editorial
+pipeline version.
 
 ### Roll back
 
-Run `scripts/scheduler-function.sh pause`. Within five minutes (45 for
-rollups) the app's standby is running the jobs again. To return them to the app
-for good, deploy with `EXTERNAL_SCHEDULER=false`, then leave the triggers
-paused. To roll back only the function's code, run `deploy` from the previous
-release commit.
+- **Back to always on:** `scripts/functions.sh app-always-on` restores the
+  app's own workers and timers on one always-on instance (and removes the
+  Cloud Tasks settings). The scheduler function keeps running; the app stands
+  by for it.
+- **Timed jobs back to the app:** `scripts/functions.sh pause`. An always-on
+  app runs them again within five minutes (45 for rollups).
+- **Function code only:** run `deploy` from the previous release commit.
+
+### Cost
+
+Billed per request, tsp-app costs CPU and memory only while requests run (the
+uptime check's `/readyz` every few minutes included). The functions bill the
+same way: the per-minute scheduler runs and each task take well under a second
+of CPU, so their cost is small and may fall within Cloud Run's monthly free
+allowance. Cloud
+Scheduler charges a small monthly fee per trigger beyond the first three, and
+Cloud Tasks per million operations beyond its free first million. Neon
+(Postgres) and Redis Cloud bill separately; the per-minute jobs and the uptime
+check keep Neon's compute awake.
 
 ## Analytics (Google Analytics 4 + Tag Manager)
 
@@ -507,9 +544,11 @@ HTTP 5xx errors, on ERROR logs, and on Redis or queue connection failures.
   redirect URL is `https://www.thesocialpundit.com/auth/reddit/callback`.
 - The X app must register `https://www.thesocialpundit.com/auth/twitter/connect/callback`.
 - Redis Cloud has TLS off, `volatile-lru` eviction and no persistence. Bull
-  needs `noeviction`. The plan allows 30 connections and each app instance uses
-  about 10 (three Bull queues at three connections each, plus one shared), so a
-  deploy briefly needs about 20. On 2026-09-24 the retired Render service still
+  needs `noeviction`. The plan allows 30 connections and an always-on app
+  instance uses about 10 (three Bull queues at three connections each, plus one
+  shared), so a deploy briefly needs about 20. Billed per request, an app
+  instance keeps only the inbox queue (unused while article sourcing is off)
+  and the shared connection; the scheduler function holds about 3. On 2026-09-24 the retired Render service still
   held the rest, and new revisions failed `/readyz` with `ERR max number of
   clients reached` until it was suspended. Nothing else may connect to this
   database. After switching traffic, remove every `rc-*` tag: a tagged revision

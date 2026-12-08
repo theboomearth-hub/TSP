@@ -4,9 +4,9 @@ import { storage, type TenantScope } from "../storage";
 import { pool } from "../db";
 import { redis } from "../lib/redis";
 import { observeSchedulerStart, observeSchedulerFinish, functionHandledRecently, noteFunctionHandled } from "./execution-health";
-import { SCHEDULER_JOB_SETTINGS, externalScheduler, inProcessJobs, intervalCron, standbyJobs, type SchedulerJobName } from "./scheduler-jobs";
+import { SCHEDULER_JOB_SETTINGS, appOnlyJobs, externalScheduler, inProcessJobs, intervalCron, standbyJobs, type SchedulerJobName } from "./scheduler-jobs";
 
-export { externalScheduler, inProcessJobs, intervalCron, isExternalJob, standbyJobs, type SchedulerJobName } from "./scheduler-jobs";
+export { appOnlyJobs, externalScheduler, inProcessJobs, intervalCron, isExternalJob, standbyJobs, type SchedulerJobName } from "./scheduler-jobs";
 
 type Work = (slot: number, assertConnected: () => Promise<void>) => Promise<unknown>;
 /** "skipped": another process or trigger holds this job's lock or has already run this slot. */
@@ -148,6 +148,7 @@ const SCHEDULER_WORK: Record<SchedulerJobName, Work> = {
   "email-communications": async (_slot, assertConnected) => (await import("./email-communications")).runEmailCommunicationsCycle(assertConnected),
   "admin-operations": async () => (await import("../services/admin-incidents")).synchronizeIncidents(),
   "admin-rollups": async (_slot, assertConnected) => (await import("../services/admin-rollups")).collectAdminRollups(assertConnected),
+  invitations: async () => (await import("../services/invitations-store")).pruneInvitationsIfInstalled(),
   "pool-crawl": async (_slot, assertConnected) => (await import("./pool-crawl")).runPoolCrawlCycle(assertConnected),
 };
 
@@ -170,7 +171,12 @@ export async function runExternalJob(name: SchedulerJobName, env: NodeJS.Process
 }
 
 export async function initializeScheduler(env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
-  if (env.BACKGROUND_JOBS_ENABLED !== "true" || env.NODE_ENV !== "production" || env.CRON_SCHEDULER !== "true") return false;
+  if (env.BACKGROUND_JOBS_ENABLED !== "true" || env.NODE_ENV !== "production" || env.CRON_SCHEDULER !== "true") {
+    const stranded = env.NODE_ENV === "production" ? appOnlyJobs(env) : [];
+    // The external jobs run in the tsp-scheduler function; these would run nowhere.
+    if (stranded.length) console.warn(`[scheduler] ${stranded.join(", ")} turned on, but only an always-on app runs them (BACKGROUND_JOBS_ENABLED=true, CRON_SCHEDULER=true); not running`);
+    return false;
+  }
   const standby = new Set(standbyJobs(env));
   const jobs = [...inProcessJobs(env), ...standby].map(name => ({ name, minutes: SCHEDULER_JOB_SETTINGS[name].minutes(env), work: SCHEDULER_WORK[name] }));
   // Validate everything before registering any task (no half-started scheduler).

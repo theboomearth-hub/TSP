@@ -3,7 +3,7 @@ import { initializeQueues } from "../jobs/queue";
 import { isExternalJob, runExternalJob } from "../jobs/scheduler";
 
 /**
- * Cloud Run function `tsp-scheduler` (entry point `scheduler`, built by script/build-scheduler-function.ts).
+ * Cloud Run function `tsp-scheduler` (entry point `scheduler`, built by script/build-functions.ts).
  * Cloud Scheduler POSTs {"job":"publish"} (or ?job=publish), one Scheduler job per external job at its
  * interval in UTC; see docs/production-cloud-run.md. The function does not allow unauthenticated calls,
  * so IAM admits only the invoker service account and nothing here checks credentials.

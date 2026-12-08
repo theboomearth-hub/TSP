@@ -1,5 +1,5 @@
 import type { Express } from "express";
-import { getJobStatus, getPublishDraftQueue } from "../jobs/queue";
+import { getJobStatus, publishDispatchAvailable } from "../jobs/queue";
 import { authedOf, requireDbUser } from "../middlewares/requireDbUser";
 import { requirePermission } from "../middlewares/requirePermission";
 import { storage } from "../storage";
@@ -12,7 +12,7 @@ export function registerJobsRoutes(app: Express) {
       const logs = (await Promise.all(drafts.map((draft) => storage.getPublishLogs(scope, draft.id)))).flat();
       const overdueCutoff = Date.now() - 5 * 60 * 1000;
       res.json({
-        queueAvailable: Boolean(getPublishDraftQueue()),
+        queueAvailable: publishDispatchAvailable(),
         scheduled: schedules.filter((schedule) => schedule.status === "scheduled" || schedule.status === "queued").length,
         publishing: schedules.filter((schedule) => schedule.status === "publishing").length,
         failed: schedules.filter((schedule) => schedule.status === "failed").length,

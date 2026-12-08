@@ -2,7 +2,7 @@ import { articleSourcingEnabled } from "../lib/article-sourcing";
 
 /**
  * When and where each timed job runs. No database or Redis imports, so the deploy tooling
- * (script/scheduler-function-config.ts) reads the same settings the app and the function use.
+ * (script/functions-config.ts) reads the same settings the app and the function use.
  * The work itself is in jobs/scheduler.ts.
  */
 export interface SchedulerJobSettings {
@@ -38,11 +38,13 @@ export const SCHEDULER_JOB_SETTINGS = {
   // The daily digest lists recent stories.
   "email-digest": { minutes: everyMinute, enabled: env => env.EMAIL_DIGEST_ENABLED === "true" && articleSourcingEnabled(env), external: false },
   /** Monday plan, weekly top picks (EMAIL_PLANNING_ENABLED) and watchlist alerts (EMAIL_WATCH_ALERTS_ENABLED); see jobs/email-planning.ts. */
-  "email-planning": { minutes: everyMinute, enabled: env => env.EMAIL_PLANNING_ENABLED === "true" || env.EMAIL_WATCH_ALERTS_ENABLED === "true", external: false },
+  "email-planning": { minutes: everyMinute, enabled: env => env.EMAIL_PLANNING_ENABLED === "true" || env.EMAIL_WATCH_ALERTS_ENABLED === "true", external: true },
   // Billing outbox recovery is essential, independent of digest/marketing gates.
   "email-communications": { minutes: everyMinute, enabled: always, external: true },
   "admin-operations": { minutes: everyMinute, enabled: env => env.ADMIN_OPERATIONS_ENABLED === "true", external: false },
   "admin-rollups": { minutes: () => 15, enabled: env => env.ADMIN_ROLLUPS_ENABLED === "true", external: true },
+  /** Retention cleanup for friend invitations (services/invitations-store.ts), once an hour. */
+  invitations: { minutes: () => 60, enabled: always, external: true },
   /** The shared article index: poll due publications, fetch bodies, prune (see jobs/pool-crawl.ts). */
   "pool-crawl": { minutes: setting("POOL_CRAWL_INTERVAL", 15), enabled: env => env.POOL_CRAWL_ENABLED !== "false" && articleSourcingEnabled(env), external: false },
 } satisfies Record<string, SchedulerJobSettings>;
@@ -63,6 +65,14 @@ export function inProcessJobs(env: NodeJS.ProcessEnv = process.env): SchedulerJo
 export function standbyJobs(env: NodeJS.ProcessEnv = process.env): SchedulerJobName[] {
   if (!externalScheduler(env)) return [];
   return jobNames.filter(name => SCHEDULER_JOB_SETTINGS[name].enabled(env) && SCHEDULER_JOB_SETTINGS[name].external);
+}
+
+/**
+ * Enabled jobs that only an always-on app runs (they are not external): with the app's scheduler off,
+ * as when tsp-app bills per request, nothing runs them.
+ */
+export function appOnlyJobs(env: NodeJS.ProcessEnv = process.env): SchedulerJobName[] {
+  return jobNames.filter(name => SCHEDULER_JOB_SETTINGS[name].enabled(env) && !SCHEDULER_JOB_SETTINGS[name].external);
 }
 
 export function isExternalJob(name: unknown): name is SchedulerJobName {
