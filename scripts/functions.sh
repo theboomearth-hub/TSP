@@ -105,9 +105,15 @@ deploy() {
     --source dist-functions/scheduler --entry-point scheduler --trigger-http --no-allow-unauthenticated \
     --service-account "$SCHEDULER_SA" --memory 512Mi --cpu 1 --concurrency 10 --min-instances 0 --max-instances 1 --timeout 300s \
     --env-vars-file "$work/scheduler-env.yaml" --set-secrets "$(cat "$work/scheduler-secrets.txt")"
-  local url
-  url="$(function_url "$SCHEDULER")"
   g functions add-invoker-policy-binding "$SCHEDULER" --region "$REGION" --member "serviceAccount:${INVOKER_SA}" >/dev/null
+  sync_triggers "$paused"
+  echo "worker: $worker_url"
+}
+
+# One Cloud Scheduler trigger per job in jobs.txt (from app_config), created or updated; a job no longer listed is paused.
+sync_triggers() {
+  local paused="${1:-}" url
+  url="$(function_url "$SCHEDULER")"
   local wanted=" "
   while IFS='|' read -r job cron; do
     [[ -n "$job" ]] || continue
@@ -128,7 +134,19 @@ deploy() {
   for name in $(triggers); do
     if [[ "$wanted" != *" ${name} "* ]]; then g scheduler jobs pause "$name" --location "$REGION" >/dev/null; echo "paused $name (turned off on the app)"; fi
   done
-  echo "worker: $worker_url"
+}
+
+# After the app changes mode, its job intervals change (hourly publish sweep and email backstop when it bills per
+# request). The scheduler function counts each run in a slot of its own interval, so it must never think a job runs
+# less often than its trigger fires, or it skips runs: slowing down, the triggers change first; speeding up, the function.
+sync_cadence() {
+  local direction="$1"
+  app_config "$(function_url "$WORKER")" "$INVOKER_SA" "$PROJECT" "$REGION"
+  if [[ "$direction" == slower ]]; then sync_triggers; fi
+  # A settings-only revision of the scheduler function: its code and other settings stay as deployed.
+  g run services update "$SCHEDULER" --region "$REGION" --update-env-vars "$(cat "$work/scheduler-cadence.txt")" >/dev/null
+  echo "$SCHEDULER now runs with $(cat "$work/scheduler-cadence.txt")"
+  if [[ "$direction" == faster ]]; then sync_triggers; fi
 }
 
 each_trigger() {
@@ -162,16 +180,21 @@ app_request_only() {
   local worker_url
   worker_url="$(function_url "$WORKER")"
   [[ -n "$worker_url" ]] || { echo "Deploy the functions first: $0 deploy" >&2; exit 1; }
-  # Every timed job and every queued job now runs in a function; nothing needs the app between requests.
+  # Every timed job and every queued job now runs in a function; nothing needs the app between requests. The app
+  # sends each post to Cloud Tasks as it is scheduled, held until its time, so the publish sweep and the email
+  # backstop run hourly and the database can sleep between them.
   update_app --cpu-throttling --min-instances 0 --max-instances "$APP_MAX_INSTANCES" \
-    --update-env-vars "^@^CLOUD_TASKS_JOBS=editorial,publish@CLOUD_TASKS_PROJECT=${PROJECT}@CLOUD_TASKS_LOCATION=${REGION}@CLOUD_TASKS_WORKER_URL=${worker_url}@CLOUD_TASKS_INVOKER=${INVOKER_SA}@EXTERNAL_SCHEDULER=true@BACKGROUND_JOBS_ENABLED=false@CRON_SCHEDULER=false"
+    --update-env-vars "^@^CLOUD_TASKS_JOBS=editorial,publish@CLOUD_TASKS_PROJECT=${PROJECT}@CLOUD_TASKS_LOCATION=${REGION}@CLOUD_TASKS_WORKER_URL=${worker_url}@CLOUD_TASKS_INVOKER=${INVOKER_SA}@EXTERNAL_SCHEDULER=true@BACKGROUND_JOBS_ENABLED=false@CRON_SCHEDULER=false@CRON_PUBLISH_INTERVAL=60@CRON_EMAIL_INTERVAL=60"
+  sync_cadence slower
 }
 
 app_always_on() {
   # The app's own workers and timers again; the scheduler function keeps its triggers and the app stands by for it.
+  # Posts are no longer sent as they are scheduled, so the publish sweep goes back to every minute.
   update_app --no-cpu-throttling --min-instances 1 --max-instances 1 \
-    --remove-env-vars CLOUD_TASKS_JOBS,CLOUD_TASKS_PROJECT,CLOUD_TASKS_LOCATION,CLOUD_TASKS_WORKER_URL,CLOUD_TASKS_INVOKER \
+    --remove-env-vars CLOUD_TASKS_JOBS,CLOUD_TASKS_PROJECT,CLOUD_TASKS_LOCATION,CLOUD_TASKS_WORKER_URL,CLOUD_TASKS_INVOKER,CRON_PUBLISH_INTERVAL,CRON_EMAIL_INTERVAL \
     --update-env-vars BACKGROUND_JOBS_ENABLED=true,CRON_SCHEDULER=true,EXTERNAL_SCHEDULER=true
+  if [[ -n "$(function_url "$SCHEDULER" 2>/dev/null)" ]]; then sync_cadence faster; fi
 }
 
 case "${1:-}" in

@@ -98,13 +98,16 @@ export function resetCloudTasksTokenForTests() { cachedToken = undefined; }
 
 export type DispatchOutcome = "created" | "exists";
 
+/** Cloud Tasks holds a task at most 30 days; work due later is sent once it comes within this reach. */
+export const MAX_TASK_DELAY_MS = 29 * 86_400_000;
+
 /**
- * Creates the task that runs this job in the worker. "exists": a task under this name was already
+ * Creates the task that runs this job in the worker, at once or at `runAt`. "exists": a task under this name was already
  * admitted (a repeated or retried enqueue), which callers treat as success. Throws if Cloud Tasks
  * refuses or does not answer in time; the work stays saved, as with a Bull outage.
  */
 export async function dispatchTask(kind: TaskKind, key: string, payload: Record<string, unknown>,
-  options: { env?: NodeJS.ProcessEnv; fetchImpl?: Fetch; timeoutMs?: number } = {}): Promise<DispatchOutcome> {
+  options: { env?: NodeJS.ProcessEnv; fetchImpl?: Fetch; timeoutMs?: number; runAt?: Date } = {}): Promise<DispatchOutcome> {
   const env = options.env ?? process.env;
   const fetchImpl = options.fetchImpl ?? fetch;
   const settings = cloudTasksSettings(env);
@@ -114,6 +117,8 @@ export async function dispatchTask(kind: TaskKind, key: string, payload: Record<
   const task = {
     name: `${parent}/tasks/${taskId(kind, key)}`,
     dispatchDeadline: queue.dispatchDeadline,
+    // Held by Cloud Tasks until then; a time in the past runs at once.
+    ...(options.runAt ? { scheduleTime: options.runAt.toISOString() } : {}),
     httpRequest: {
       url: settings.workerUrl,
       httpMethod: "POST",

@@ -2,14 +2,21 @@ import { and, eq } from "drizzle-orm";
 import { db } from "../db";
 import { tenants, tenantMembers } from "@shared/schema";
 import { enqueueInboxRefresh, getInboxRefreshQueue, getPublishDraftQueue, QueueUnavailableError } from "../jobs/queue";
+import { tasksFor } from "../jobs/cloud-tasks";
 import { storage } from "../storage";
 import { AdminControlConflict } from "./admin-quotas";
+import { getPublishTarget, listPublishTargets, publishWaitingAge } from "./admin-publish-targets";
 
 export type AdminQueue = "inbox" | "publishing";
 function queueFor(kind: AdminQueue) {
   return kind === "inbox" ? getInboxRefreshQueue() : getPublishDraftQueue();
 }
+/** Posts sent through Cloud Tasks leave no queue to read; their schedule rows are the record instead. */
+function publishingFromDatabase(kind: AdminQueue) {
+  return kind === "publishing" && tasksFor("publish");
+}
 export async function getAdminJob(kind: AdminQueue, id: string) {
+  if (publishingFromDatabase(kind)) return getPublishTarget(id);
   const queue = queueFor(kind);
   if (!queue) throw new QueueUnavailableError();
   const job = await queue.getJob(id);
@@ -24,6 +31,7 @@ export async function getAdminJob(kind: AdminQueue, id: string) {
     recoveryEligible: recoverable, operationId: "operationId" in data ? data.operationId ?? null : null };
 }
 export async function listAdminJobs(kind: AdminQueue, state: "failed" | "waiting" | "active" | "delayed", page: number) {
+  if (publishingFromDatabase(kind)) return listPublishTargets(state, page);
   const queue = queueFor(kind);
   if (!queue) throw new QueueUnavailableError();
   const jobs = await queue.getJobs([state], (page - 1) * 25, page * 25, false);
@@ -63,6 +71,7 @@ export async function recoverDiscoveryJob(id: string, expectedOperationId: strin
   return { outcome: verified.state, job: verified };
 }
 export async function waitingAge(kind: AdminQueue) {
+  if (publishingFromDatabase(kind)) return publishWaitingAge();
   const queue = queueFor(kind);
   if (!queue) return { available: false, oldestMs: null, scanned: 0, complete: false };
   let oldest = Date.now(), scanned = 0;

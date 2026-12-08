@@ -2,6 +2,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "../db";
 import { adminIncidents, auditLog } from "@shared/schema";
 import { getQueueHealth } from "../jobs/queue";
+import { tasksFor } from "../jobs/cloud-tasks";
 import { readWorkerHealth } from "../jobs/worker-health";
 import { readSchedulerExecutionHealth } from "../jobs/execution-health";
 import { waitingAge } from "./admin-jobs";
@@ -14,7 +15,8 @@ export async function operationalSnapshot() {
   const ages = queue.reachable && queue.queuesReady
     ? { inbox: await waitingAge("inbox"), publishing: await waitingAge("publishing") } : null;
   const snapshot: OperationalSnapshotBase & { ai?: AIHealth } = { generatedAt: new Date().toISOString(), queue, workers, execution, ages,
-    expected: process.env.BACKGROUND_JOBS_ENABLED === "true" && process.env.NODE_ENV === "production" };
+    expected: process.env.BACKGROUND_JOBS_ENABLED === "true" && process.env.NODE_ENV === "production",
+    publishVia: tasksFor("publish") ? "tasks" : "queue" };
   snapshot.ai = aiHealth();
   return snapshot;
 }
@@ -22,6 +24,8 @@ type OperationalSnapshotBase = {
   generatedAt: string; queue: Awaited<ReturnType<typeof getQueueHealth>>; workers: Awaited<ReturnType<typeof readWorkerHealth>>;
   execution: Awaited<ReturnType<typeof readSchedulerExecutionHealth>>; ages: { inbox: Awaited<ReturnType<typeof waitingAge>>; publishing: Awaited<ReturnType<typeof waitingAge>> } | null;
   expected: boolean;
+  /** "tasks": each post runs in the worker function on demand, so there is no publishing worker heartbeat. */
+  publishVia?: "queue" | "tasks";
 };
 export type OperationalSnapshot = OperationalSnapshotBase & { ai?: AIHealth };
 export function incidentSignals(snapshot: OperationalSnapshot) {
@@ -33,7 +37,10 @@ export function incidentSignals(snapshot: OperationalSnapshot) {
   signals.push({ signal: "queue:unavailable", active: !snapshot.queue.reachable || !snapshot.queue.queuesReady, severity: "critical", summary: "Required background queues unavailable" });
   if (snapshot.workers.available) {
     for (const kind of ["inbox", "publishing"] as const) signals.push({
-      signal: `workers:${kind}`, active: snapshot.workers[kind] === 0, severity: "critical", summary: `No recent ${kind} worker heartbeat`,
+      // Through Cloud Tasks nothing stays running to beat, so a missing publishing heartbeat is normal (and an
+      // earlier incident resolves); stuck posts show up as waiting age instead.
+      signal: `workers:${kind}`, active: snapshot.workers[kind] === 0 && !(kind === "publishing" && snapshot.publishVia === "tasks"),
+      severity: "critical", summary: `No recent ${kind} worker heartbeat`,
     });
   }
   if (snapshot.ages) for (const kind of ["inbox", "publishing"] as const) {

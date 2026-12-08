@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
-const m = vi.hoisted(() => ({ getJob: vi.fn(), enqueue: vi.fn(), receipt: vi.fn(), results: [] as unknown[][], getWaiting: vi.fn() }));
+const m = vi.hoisted(() => ({ getJob: vi.fn(), enqueue: vi.fn(), receipt: vi.fn(), results: [] as unknown[][], getWaiting: vi.fn(),
+  tasks: false, listTargets: vi.fn(), getTarget: vi.fn(), targetAge: vi.fn() }));
 vi.mock("../db", () => ({ db: { select: () => {
   const chain = { from() { return chain; }, where() { return chain; }, limit: async () => m.results.shift() ?? [] }; return chain;
 } } }));
@@ -9,11 +10,13 @@ vi.mock("../jobs/queue", () => ({
 }));
 vi.mock("../storage", () => ({ storage: { getInboxRefreshReceipt: m.receipt } }));
 vi.mock("./admin-quotas", () => ({ AdminControlConflict: class extends Error {} }));
-import { getAdminJob, recoverDiscoveryJob, waitingAge } from "./admin-jobs";
+vi.mock("../jobs/cloud-tasks", () => ({ tasksFor: (kind: string) => m.tasks && kind === "publish" }));
+vi.mock("./admin-publish-targets", () => ({ listPublishTargets: m.listTargets, getPublishTarget: m.getTarget, publishWaitingAge: m.targetAge }));
+import { getAdminJob, listAdminJobs, recoverDiscoveryJob, waitingAge } from "./admin-jobs";
 const data = { tenantId: "tenant", userId: "user", operationId: "original", dedupeKey: "job" };
 let state: string;
 beforeEach(() => {
-  vi.clearAllMocks(); state = "failed"; m.results = [[{ status: "active" }], [{ userId: "user" }]];
+  vi.clearAllMocks(); m.tasks = false; state = "failed"; m.results = [[{ status: "active" }], [{ userId: "user" }]];
   m.getJob.mockImplementation(async () => ({ id: "job", data, timestamp: Date.now(), attemptsMade: 3, getState: async () => state }));
   m.receipt.mockResolvedValue(null); m.enqueue.mockImplementation(async () => { state = "waiting"; return "job"; });
 });
@@ -52,4 +55,18 @@ it("bounds backlog scans and marks incomplete rather than certifying a sampled q
   const result = await waitingAge("inbox");
   expect(result).toMatchObject({ scanned: 5000, complete: false });
   expect(m.getWaiting).toHaveBeenCalledTimes(50);
+});
+it("reads publishing from the schedule tables when posts go through Cloud Tasks, and discovery from its queue", async () => {
+  m.tasks = true;
+  m.listTargets.mockResolvedValue({ items: [], page: 2, hasMore: false });
+  m.targetAge.mockResolvedValue({ available: true, oldestMs: null, scanned: 0, complete: true });
+  m.getTarget.mockResolvedValue(null);
+  expect(await listAdminJobs("publishing", "waiting", 2)).toEqual({ items: [], page: 2, hasMore: false });
+  expect(m.listTargets).toHaveBeenCalledWith("waiting", 2);
+  expect(await waitingAge("publishing")).toMatchObject({ available: true, complete: true });
+  expect(await getAdminJob("publishing", "job")).toBeNull();
+  expect(m.getTarget).toHaveBeenCalledWith("job");
+  m.getWaiting.mockResolvedValue([]);
+  expect(await waitingAge("inbox")).toMatchObject({ available: true, scanned: 0 });
+  expect(m.getWaiting).toHaveBeenCalledTimes(1);
 });

@@ -223,7 +223,7 @@ idle. Both run the app's own code and are deployed from the release commit by
 
 | Function | Called by | Runs |
 | --- | --- | --- |
-| `tsp-scheduler` | Cloud Scheduler, one trigger per job (UTC) | `publish` (every minute; finds due posts and sends each to the worker), `email-communications` (every minute; billing and account emails, delivery recovery), `invitations` (hourly retention cleanup), `email-planning` (every minute, only with `EMAIL_PLANNING_ENABLED` or `EMAIL_WATCH_ALERTS_ENABLED`), `admin-rollups` (every 15 minutes, only with `ADMIN_ROLLUPS_ENABLED`) |
+| `tsp-scheduler` | Cloud Scheduler, one trigger per job (UTC) | `publish` (`CRON_PUBLISH_INTERVAL`: every minute, hourly when the app bills per request; sends due posts to the worker), `email-communications` (`CRON_EMAIL_INTERVAL`, the same; billing and account email backstop, delivery recovery), `invitations` (hourly retention cleanup), `email-planning` (`CRON_EMAIL_INTERVAL`, only with `EMAIL_PLANNING_ENABLED` or `EMAIL_WATCH_ALERTS_ENABLED`), `admin-rollups` (every 15 minutes, only with `ADMIN_ROLLUPS_ENABLED`) |
 | `tsp-worker` | Cloud Tasks queues `tsp-publish` and `tsp-editorial` | One publish target, or one Compose generation, per request |
 
 - **Code.** `server/functions/scheduler.ts` (job list:
@@ -233,7 +233,24 @@ idle. Both run the app's own code and are deployed from the release commit by
   scheduler, for due posts) creates a Cloud Task for each job instead of adding
   it to a Bull queue (`server/jobs/cloud-tasks.ts`). The task is named after the
   job, so sending it twice adds nothing. A refused task is a queue outage: the
-  user gets "try again", and a scheduled post stays saved for the next minute.
+  user gets "try again", and a scheduled post stays saved for the next sweep.
+- **Posts on time with an hourly sweep.** With publishing in Cloud Tasks, a
+  post is sent when it is scheduled (or rescheduled), as a task Cloud Tasks
+  holds until 2 seconds after its time; the claim refuses a post even a moment
+  early. The task is named after the target and its time, so a rescheduled
+  post gets a new task and the old one stops at the claim. The `publish` sweep
+  is then a safety net: each run sends every post due before the next two
+  runs, held for its time, so one missed run makes nothing late. Posts more
+  than 29 days ahead (Cloud Tasks' limit) are sent by a later sweep. A post
+  whose task could not be sent when it was scheduled goes out by the next
+  sweep, up to an hour late; the app logs `[drafts] Publish task not sent`.
+  `functions-config` refuses a sweep slower than 5 minutes unless the app sends
+  posts this way.
+- **Intervals stay in step.** The scheduler function counts runs in slots of
+  its own interval, so it is always given the intervals its triggers fire at
+  (`CRON_PUBLISH_INTERVAL`, `CRON_EMAIL_INTERVAL`, copied from the app).
+  `app-request-only` and `app-always-on` change both, in an order that never
+  leaves the function counting slower than its trigger.
 - **Retries.** `tsp-publish`: 3 attempts, 10–120 s backoff, 4 at a time. The
   database claim lets one delivery publish a target; a send the provider did
   not confirm is never resent (the author is asked, as before).
@@ -297,10 +314,17 @@ its secrets; creates or updates the two task queues; and lets the app's account
    ```
    This makes a settings-only revision of the serving image with Cloud Tasks
    on, workers and timers off, `EXTERNAL_SCHEDULER=true`, CPU only during
-   requests, no minimum instance and at most 2, and sends it all traffic.
+   requests, no minimum instance and at most 2, and the publish sweep and email
+   backstop hourly (`CRON_PUBLISH_INTERVAL=60`, `CRON_EMAIL_INTERVAL=60`), and
+   sends it all traffic. It then moves the `publish`, `email-communications`
+   and `email-planning` triggers to the hour and gives the scheduler function
+   the same intervals (a settings-only revision of it).
 5. Check: `/readyz` through the domain; a Compose generation finishes and
-   survives a page reload; "Publish now" and a scheduled test post both publish
-   on time; `status` shows `[worker]` lines and no failures.
+   survives a page reload; "Publish now" and a test post scheduled 10 minutes
+   ahead both publish on time; `status` shows the hourly triggers, `[worker]`
+   lines and no failures.
+6. Point the uptime check at `/livez` (see Monitoring) so it stops waking the
+   database every five minutes.
 
 ### Each release
 
@@ -315,23 +339,31 @@ pipeline version.
 
 - **Back to always on:** `scripts/functions.sh app-always-on` restores the
   app's own workers and timers on one always-on instance (and removes the
-  Cloud Tasks settings). The scheduler function keeps running; the app stands
-  by for it.
-- **Timed jobs back to the app:** `scripts/functions.sh pause`. An always-on
-  app runs them again within five minutes (45 for rollups).
+  Cloud Tasks and hourly interval settings), then puts the scheduler function
+  and its triggers back to every minute. The scheduler function keeps running;
+  the app stands by for it. Posts already held in Cloud Tasks still publish
+  through the worker at their time.
+- **Timed jobs back to the app:** after `app-always-on`, `scripts/functions.sh
+  pause`. The app runs them again within five minutes (45 for rollups, 3 hours
+  for the hourly invitation cleanup).
 - **Function code only:** run `deploy` from the previous release commit.
 
 ### Cost
 
 Billed per request, tsp-app costs CPU and memory only while requests run (the
-uptime check's `/readyz` every few minutes included). The functions bill the
-same way: the per-minute scheduler runs and each task take well under a second
-of CPU, so their cost is small and may fall within Cloud Run's monthly free
-allowance. Cloud
+uptime check every few minutes included). The functions bill the same way:
+each scheduler run and each task take well under a second of CPU, so their
+cost is small and may fall within Cloud Run's monthly free allowance. Cloud
 Scheduler charges a small monthly fee per trigger beyond the first three, and
-Cloud Tasks per million operations beyond its free first million. Neon
-(Postgres) and Redis Cloud bill separately; the per-minute jobs and the uptime
-check keep Neon's compute awake.
+Cloud Tasks per million operations beyond its free first million.
+
+Neon (Postgres) bills compute while it is awake, and suspends it after about
+five idle minutes. Anything that queries the database more often than that
+keeps it awake all month: a per-minute job, or the uptime check on `/readyz`
+(every 5 minutes from six regions). Billed per request, the hourly jobs all run
+on the hour, so they wake it once an hour; otherwise it wakes for people using
+the site and for each post as it publishes. `/livez` answers without the
+database, for the uptime check. Redis Cloud bills separately.
 
 ## Analytics (Google Analytics 4 + Tag Manager)
 
@@ -497,6 +529,10 @@ dev database on 2026-09-24 (5 users repaired, no data rows changed).
 ## Monitoring
 
 Uptime check `TSP readyz` requests `/readyz` every 5 minutes from six regions.
+`/readyz` and `/healthz` both query the database, which keeps Neon awake; once
+the app bills per request, change the check's path to `/livez` (the app
+answers; no database). Database trouble still shows in the ERROR-log alert,
+since requests and the hourly jobs log their failures.
 Alert policies email `hello@thesocialpundit.com` when the site is down, on
 HTTP 5xx errors, on ERROR logs, and on Redis or queue connection failures.
 

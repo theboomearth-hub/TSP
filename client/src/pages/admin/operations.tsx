@@ -51,7 +51,7 @@ export default function AdminOperationsPage() {
           <p>Queue: {health.data.queue.reachable && health.data.queue.queuesReady ? "reachable and initialized" : "unavailable or uninitialized"}</p>
           <p className="text-xs text-muted-foreground">Worker heartbeats expire after 60 seconds and are written every 15 seconds after handler registration. They show a responsive process, not successful jobs.</p>
           {(["inbox", "publishing"] as const).map(kind => <div key={kind} className="rounded-md border p-3">
-            <p className="font-medium">{kind}: {health.data!.workers.available ? `${health.data!.workers[kind]} recent worker processes` : "worker observations unavailable"}</p>
+            <p className="font-medium">{kind}: {kind === "publishing" && health.data!.publishVia === "tasks" ? "each post runs in the worker function when due; no standing worker to observe" : health.data!.workers.available ? `${health.data!.workers[kind]} recent worker processes` : "worker observations unavailable"}</p>
             <p className="text-sm text-muted-foreground">{health.data!.ages?.[kind].available ? health.data!.ages[kind].oldestMs === null ? "No waiting jobs observed" : `Oldest ${health.data!.ages[kind].complete ? "observed" : "sampled"} waiting age: ${Math.floor(health.data!.ages[kind].oldestMs! / 60_000)} minutes` : "Waiting age unavailable"}</p>
           </div>)}
           <p className="text-xs text-muted-foreground">Waiting scans cover at most 5,000 retained jobs and can race queue movement. Incomplete scans never establish a healthy full backlog.</p>
@@ -80,6 +80,7 @@ export default function AdminOperationsPage() {
           {!jobs.data.items.length && <p>No retained jobs on this page. Expired evidence cannot be recovered.</p>}
           <ul className="divide-y">{jobs.data.items.map(job => <li key={job.id} className="space-y-2 py-4">
             <p className="break-all font-mono text-sm">{job.id}</p><p className="text-sm">{job.state} / {job.attemptsMade} attempts / Created {new Date(job.createdAt).toLocaleString()}</p>
+            {job.target && <p className="text-sm text-muted-foreground">{job.target.platform} post, {job.target.status}, due {new Date(job.target.publishAt).toLocaleString()}</p>}
             <Link href={`/admin/tenants/${job.tenantId}`} className="inline-flex min-h-11 items-center break-all text-primary underline">Investigate workspace {job.tenantId}</Link>
             {job.recoveryEligible && <Button className="ml-2" variant="outline" disabled={!reason.trim() || action.isPending} onClick={() => setRecovery(job)}>Review discovery recovery</Button>}
           </li>)}</ul>

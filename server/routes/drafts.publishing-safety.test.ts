@@ -1,6 +1,6 @@
 import express from "express";
 import request from "supertest";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const { storage, scope, security, Conflict, PolicyError, enqueue } = vi.hoisted(() => ({
   storage: { approveDraftForPublishing: vi.fn(), reconcilePublishTarget: vi.fn(), getDrafts: vi.fn(), getDraft: vi.fn(), getDraftSchedule: vi.fn(), scheduleDraftPublish: vi.fn(), getDraftScheduleTargets: vi.fn(), getDraftScheduleTargetsForPublishing: vi.fn(), checkDraftPublishingPolicy: vi.fn() },
   scope: { tenantId: "tenant", userId: "owner" }, security: { authenticated: true, allowed: true },
@@ -135,5 +135,46 @@ describe("independent safe draft details", () => {
     security.authenticated = false; expect((await request(app).get("/api/drafts/d/details")).status).toBe(401);
     security.authenticated = true; security.allowed = false; expect((await request(app).get("/api/drafts/d/details")).status).toBe(403);
     expect(storage.getDrafts).not.toHaveBeenCalled();
+  });
+});
+describe("sending posts to Cloud Tasks as they are scheduled", () => {
+  const at = new Date(Date.now() + 3_600_000);
+  const pending = { tenantId: scope.tenantId, userId: scope.userId, draftId: "d", draftScheduleId: "s", draftScheduleTargetId: "li",
+    platform: "linkedin", publishAt: at, attemptNumber: 1 };
+  const scheduled = (publishAt = at) => ({ id: "s", draftId: "d", scheduledPublishAt: publishAt, status: "scheduled",
+    targets: [{ id: "li", platform: "linkedin", status: "scheduled" }, { id: "tw", platform: "twitter", status: "cancelled" }] });
+  const body = { publishAt: at.toISOString(), platforms: ["linkedin"], consent };
+  beforeEach(() => {
+    vi.stubEnv("CLOUD_TASKS_JOBS", "editorial,publish");
+    storage.getDraft.mockResolvedValue({ id: "d", ...reviewed, platform: "linkedin" });
+    storage.getDraftSchedule.mockResolvedValue({ id: "s" });
+    storage.getDraftScheduleTargets.mockResolvedValue([]);
+    storage.scheduleDraftPublish.mockResolvedValue(scheduled());
+    enqueue.mockResolvedValue("job");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("sends each pending target, held until its time, when a post is scheduled, rescheduled or bulk scheduled", async () => {
+    expect((await request(app).post("/api/drafts/d/schedule").send(body)).status).toBe(200);
+    expect((await request(app).put("/api/drafts/d/schedule").send(body)).status).toBe(200);
+    expect((await request(app).post("/api/drafts/bulk-schedule").send({ draftIds: ["d"], publishAt: at.toISOString(), consents: { d: consent } })).status).toBe(200);
+    expect(enqueue.mock.calls).toEqual([[pending], [pending], [pending]]);
+  });
+
+  it("still schedules when Cloud Tasks does not answer: the scheduler's next sweep sends the post", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    enqueue.mockRejectedValue(new Error("Cloud Tasks down"));
+    const response = await request(app).post("/api/drafts/d/schedule").send(body);
+    expect(response.status).toBe(200);
+    expect(response.body.message).toBe("Draft scheduled successfully");
+  });
+
+  it("sends nothing while posts use the app's own queue, or for a post beyond Cloud Tasks' 30 days", async () => {
+    storage.scheduleDraftPublish.mockResolvedValue(scheduled(new Date(Date.now() + 40 * 86_400_000)));
+    expect((await request(app).post("/api/drafts/d/schedule").send(body)).status).toBe(200);
+    vi.stubEnv("CLOUD_TASKS_JOBS", "");
+    storage.scheduleDraftPublish.mockResolvedValue(scheduled());
+    expect((await request(app).post("/api/drafts/d/schedule").send(body)).status).toBe(200);
+    expect(enqueue).not.toHaveBeenCalled();
   });
 });

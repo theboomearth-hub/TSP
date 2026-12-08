@@ -234,6 +234,18 @@ describe("transactional scheduling and RLS", () => {
     expect((await storage.getSchedulerScopes()).some((scope) => scope.tenantId === a.tenantId)).toBe(true);
   });
 
+  it("looks ahead only as far as asked, and never claims a post before its time", async () => {
+    const draft = await storage.createDraft(a, { platform: "linkedin", tone: "professional", content: "Ahead" });
+    const later = await storage.scheduleDraftPublish(a, draft.id, new Date(Date.now() + 90 * 60_000), ["linkedin"]);
+    const found = async (until?: Date) => (await storage.getScheduledDraftsForPublishing(a, 50, until)).some(row => row.id === later.id);
+    expect(await found()).toBe(false);
+    expect(await found(new Date(Date.now() + 60 * 60_000))).toBe(false);
+    expect(await found(new Date(Date.now() + 120 * 60_000))).toBe(true);
+    // A task held for this post that ran early would publish nothing; the queue's grace period keeps it from being early.
+    expect(await storage.claimPublishTarget(a, { ...a, draftId: draft.id, draftScheduleId: later.id, draftScheduleTargetId: later.targets[0].id,
+      platform: "linkedin", publishAt: later.scheduledPublishAt })).toBeUndefined();
+  });
+
   it("claims one target only once under concurrent workers", async () => {
     const f = await fixture();
     const claims = await Promise.all([storage.claimPublishTarget(a, f.data(0)), storage.claimPublishTarget(a, f.data(0))]);

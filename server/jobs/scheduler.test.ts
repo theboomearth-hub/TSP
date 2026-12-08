@@ -12,7 +12,8 @@ vi.mock("./queue", () => ({ enqueuePublishDraft, enqueueInboxRefresh }));
 vi.mock("node-cron", () => ({ default: { schedule: cronSchedule } }));
 vi.mock("./execution-health", () => ({ observeSchedulerStart: observeStart, observeSchedulerFinish: observeFinish,
   functionHandledRecently: functionHandled, noteFunctionHandled: noteHandled }));
-import { intervalCron, runSchedulerCycle, publishDueDrafts, initializeScheduler, stopScheduler, inProcessJobs, isExternalJob, runExternalJob, standbyJobs, appOnlyJobs } from "./scheduler";
+import { intervalCron, runSchedulerCycle, publishDueDrafts, publishHorizon, initializeScheduler, stopScheduler, inProcessJobs, isExternalJob, runExternalJob, standbyJobs, appOnlyJobs } from "./scheduler";
+import { externalJobSchedules } from "./scheduler-jobs";
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -183,8 +184,21 @@ describe("scheduler", () => {
     enqueuePublishDraft.mockResolvedValue("job").mockRejectedValueOnce(new Error("down"));
     await expect(publishDueDrafts()).rejects.toThrow("down");
     await publishDueDrafts();
-    expect(storage.getScheduledDraftsForPublishing).toHaveBeenCalledWith(scope, 50);
+    expect(storage.getScheduledDraftsForPublishing).toHaveBeenCalledWith(scope, 50, undefined);
     expect(storage.getDraftScheduleTargetsForPublishing).toHaveBeenCalledWith(scope, "s");
     expect(enqueuePublishDraft.mock.calls.map(([data]) => data.draftScheduleTargetId)).toEqual(["a", "a", "b"]);
+  });
+  it("looks two sweeps ahead only when posts go through Cloud Tasks, which hold each until its time", () => {
+    const now = Date.UTC(2026, 11, 8, 10);
+    expect(publishHorizon({}, now)).toBeUndefined();
+    expect(publishHorizon({ CLOUD_TASKS_JOBS: "editorial" }, now)).toBeUndefined();
+    expect(publishHorizon({ CLOUD_TASKS_JOBS: "publish" }, now)).toEqual(new Date(now + 2 * 60_000));
+    expect(publishHorizon({ CLOUD_TASKS_JOBS: "editorial,publish", CRON_PUBLISH_INTERVAL: "60" }, now)).toEqual(new Date(now + 2 * 3_600_000));
+  });
+  it("runs the email backstop and planning on CRON_EMAIL_INTERVAL, on the hour with the other hourly jobs", () => {
+    const hourly = externalJobSchedules({ CRON_EMAIL_INTERVAL: "60", CRON_PUBLISH_INTERVAL: "60", EMAIL_PLANNING_ENABLED: "true" });
+    expect(hourly.filter(job => ["publish", "email-communications", "email-planning", "invitations"].includes(job.name)).map(job => job.cron))
+      .toEqual(["0 */1 * * *", "0 */1 * * *", "0 */1 * * *", "0 */1 * * *"]);
+    expect(externalJobSchedules({}).find(job => job.name === "email-communications")?.cron).toBe("*/1 * * * *");
   });
 });

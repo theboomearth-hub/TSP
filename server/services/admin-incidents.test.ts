@@ -35,3 +35,9 @@ it("opens a critical incident while AI writing is failing and clears it when hea
   healthy.ai = { status: "ok", configured: true, lastConfigurationFailureAt: null, lastSuccessAt: null };
   expect(incidentSignals(healthy)).toContainEqual(expect.objectContaining({ signal: "ai:configuration", active: false }));
 });
+it("expects no publishing heartbeat when posts run through Cloud Tasks, and resolves an earlier one", () => {
+  const input = snapshot(); input.workers.publishing = 0; input.publishVia = "tasks";
+  expect(incidentSignals(input)).toContainEqual(expect.objectContaining({ signal: "workers:publishing", active: false }));
+  input.publishVia = "queue";
+  expect(incidentSignals(input)).toContainEqual(expect.objectContaining({ signal: "workers:publishing", active: true }));
+});

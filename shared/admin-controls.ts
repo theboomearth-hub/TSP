@@ -23,6 +23,8 @@ export type AdminFlagPolicy = z.infer<typeof flagPolicySchema>;
 export interface AdminJobRecord {
   id: string; queue: "inbox" | "publishing"; state: string; tenantId: string; userId: string | null;
   attemptsMade: number; createdAt: string; finishedAt: string | null; recoveryEligible: boolean; operationId: string | null;
+  /** Set when publishing runs through Cloud Tasks and the row is a scheduled post's target, not a queue job. */
+  target?: { platform: string; status: string; publishAt: string };
 }
 export interface AdminIncident {
   id: string; signal: string; severity: string; state: "open" | "acknowledged" | "resolved"; summary: string;
@@ -37,6 +39,8 @@ export interface AdminOperationalHealth {
   workers: { available: boolean; inbox: number | null; publishing: number | null };
   expected: boolean;
   ages: Record<"inbox" | "publishing", { available: boolean; oldestMs: number | null; scanned: number; complete: boolean }> | null;
+  /** "tasks": posts run in the worker function on demand, and the publishing list reads the schedule tables. */
+  publishVia?: "queue" | "tasks";
 }
 export interface AdminTenantInsights {
   generatedAt: string; windowStart: string;

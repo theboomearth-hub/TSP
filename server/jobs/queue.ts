@@ -295,12 +295,20 @@ export function getPublishDraftQueue(): Bull.Queue<PublishDraftJobData> | undefi
  * Enqueue a publish draft job.
  * Returns the job ID if queue is available, or null if queue is disabled.
  */
+/** How long after its time a held publish task runs, so clock differences never make it early. */
+export const PUBLISH_TASK_GRACE_MS = 2_000;
+
 export async function enqueuePublishDraft(config: PublishDraftJobData): Promise<string | null> {
   const jobId = `${config.tenantId}:${config.draftId}:${config.draftScheduleTargetId ?? config.draftScheduleId}:${config.attemptNumber ?? 1}`;
   if (tasksFor("publish")) {
+    const publishAt = new Date(config.publishAt).getTime();
     try {
-      // The same job ID names the task, so the scheduler re-finding a due target each minute adds nothing.
-      await dispatchTask("publish", jobId, { data: config });
+      // The job ID and the publish time name the task, so sending a post again (the schedule route, then each
+      // scheduler sweep) adds nothing, while a rescheduled post gets a task of its own; the old one finds its
+      // time changed and stops at the claim (storage.claimPublishTarget). A post still ahead is held until
+      // just after its time: the claim refuses a post even a moment early.
+      await dispatchTask("publish", `${jobId}:${publishAt}`, { data: config },
+        publishAt > Date.now() ? { runAt: new Date(publishAt + PUBLISH_TASK_GRACE_MS) } : {});
       console.log("[queue] Publish draft admitted to the worker function");
       return jobId;
     } catch {

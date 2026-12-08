@@ -8,7 +8,7 @@ vi.mock("bull", () => ({ default: class { constructor(...args: unknown[]) { bull
 vi.mock("./handlers/inbox-refresh", () => ({ handleInboxRefresh: vi.fn() }));
 vi.mock("./handlers/publish-draft", () => ({ handlePublishDraft: vi.fn() }));
 vi.mock("./cloud-tasks", async original => ({ ...await original<typeof import("./cloud-tasks")>(), dispatchTask: vi.fn() }));
-import { initializeQueues, closeQueues, enqueuePublishDraft, enqueueInboxRefresh, queueOptions, getQueueHealth, publishDispatchAvailable, QueueUnavailableError } from "./queue";
+import { initializeQueues, closeQueues, enqueuePublishDraft, enqueueInboxRefresh, queueOptions, getQueueHealth, publishDispatchAvailable, PUBLISH_TASK_GRACE_MS, QueueUnavailableError } from "./queue";
 import { dispatchTask } from "./cloud-tasks";
 import { registerJobHandlers } from "./index";
 import { redisOptions } from "../lib/redis";
@@ -22,7 +22,7 @@ describe("publishing through Cloud Tasks", () => {
     vi.stubEnv("CLOUD_TASKS_JOBS", "publish"); vi.stubEnv("CLOUD_TASKS_PROJECT", "tsp"); vi.stubEnv("CLOUD_TASKS_LOCATION", "asia-south1");
     vi.stubEnv("CLOUD_TASKS_WORKER_URL", "https://tsp-worker.example.test"); vi.stubEnv("CLOUD_TASKS_INVOKER", "invoker@tsp.iam.gserviceaccount.com");
   };
-  it("creates no publish queue, and sends each target to the worker under its stable job ID", async () => {
+  it("creates no publish queue, and sends each due target to the worker at once, named by its job and time", async () => {
     tasks();
     vi.mocked(dispatchTask).mockResolvedValue("created");
     initializeQueues(); initializeQueues();
@@ -30,8 +30,17 @@ describe("publishing through Cloud Tasks", () => {
     expect(publishDispatchAvailable()).toBe(true);
     expect((await getQueueHealth()).queuesReady).toBe(true);
     await expect(enqueuePublishDraft(data)).resolves.toBe("t:d:target:1");
-    expect(dispatchTask).toHaveBeenCalledExactlyOnceWith("publish", "t:d:target:1", { data });
+    expect(dispatchTask).toHaveBeenCalledExactlyOnceWith("publish", "t:d:target:1:0", { data }, {});
     expect(add).not.toHaveBeenCalled();
+  });
+  it("holds a post that is still ahead until just after its time, and gives a rescheduled post a task of its own", async () => {
+    tasks();
+    vi.mocked(dispatchTask).mockResolvedValue("created");
+    const at = Date.now() + 3_600_000;
+    await enqueuePublishDraft({ ...data, publishAt: new Date(at) });
+    await enqueuePublishDraft({ ...data, publishAt: new Date(at + 60_000).toISOString() });
+    expect(vi.mocked(dispatchTask).mock.calls.map(([, key, , options]) => [key, options?.runAt?.getTime()])).toEqual([
+      [`t:d:target:1:${at}`, at + PUBLISH_TASK_GRACE_MS], [`t:d:target:1:${at + 60_000}`, at + 60_000 + PUBLISH_TASK_GRACE_MS]]);
   });
   it("treats a refused task as a queue outage: the post stays saved for the next run", async () => {
     tasks();

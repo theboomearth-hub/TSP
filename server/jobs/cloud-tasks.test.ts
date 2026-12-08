@@ -52,6 +52,16 @@ describe("dispatchTask", () => {
     expect(JSON.parse(Buffer.from(task.httpRequest.body, "base64").toString())).toEqual({ data: { draftId: "d" }, kind: "publish" });
   });
 
+  it("holds a task until the time given, and leaves an immediate one without a time", async () => {
+    const fetchImpl = fakeFetch();
+    await dispatchTask("publish", "later", { data: {} }, { env, fetchImpl, runAt: new Date("2026-12-09T09:00:02.000Z") });
+    await dispatchTask("publish", "now", { data: {} }, { env, fetchImpl });
+    const tasks = (fetchImpl.mock.calls as unknown as [string, RequestInit][]).filter(([url]) => url.startsWith("https://cloudtasks"))
+      .map(([, init]) => JSON.parse(String(init.body)).task);
+    expect(tasks[0].scheduleTime).toBe("2026-12-09T09:00:02.000Z");
+    expect(tasks[1]).not.toHaveProperty("scheduleTime");
+  });
+
   it("counts a task already admitted under that name as done, and reuses the token", async () => {
     const fetchImpl = fakeFetch(409);
     expect(await dispatchTask("editorial", "id", { id: "id" }, { env, fetchImpl })).toBe("exists");

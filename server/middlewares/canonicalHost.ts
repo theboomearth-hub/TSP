@@ -6,7 +6,7 @@ const APEX_HOST = "thesocialpundit.com";
 // Cloud Run's own *.run.app address serves the same site; release candidates and smoke tests use it.
 const CLOUD_RUN_HOST_SUFFIX = ".run.app";
 // Probes and uptime checks must keep seeing the real status, not a redirect.
-const PROBE_PATHS = new Set(["/healthz", "/readyz"]);
+const PROBE_PATHS = new Set(["/livez", "/healthz", "/readyz"]);
 // API calls and OAuth callbacks must reach their exact registered path.
 const UNTOUCHED_PREFIXES = ["/api/", "/auth/"];
 

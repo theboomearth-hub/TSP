@@ -14,7 +14,7 @@ import {
 } from "@shared/schema";
 import { db } from "./db";
 import { registerPublications } from "./services/articlePool";
-import { eq, and, desc, gte, sql, count, inArray, notInArray, gt, or, getTableColumns } from "drizzle-orm";
+import { eq, and, desc, gte, lte, sql, count, inArray, notInArray, gt, or, getTableColumns } from "drizzle-orm";
 import { DISCOVER_VISIT_SESSION_MS } from "@shared/discover";
 import { tenantMembers, tenants } from "@shared/models/tenancy";
 import { randomUUID } from "node:crypto";
@@ -262,7 +262,7 @@ export interface IStorage {
   countScheduledDrafts(scope: TenantScope, status?: string, platform?: string): Promise<number>;
   getDraftSchedule(scope: TenantScope, draftId: string): Promise<DraftSchedule | undefined>;
   getDraftPublishStatus(scope: TenantScope, draftId: string): Promise<{ schedule: (DraftSchedule & { targets: DraftScheduleTarget[] }) | null } | undefined>;
-  getScheduledDraftsForPublishing(scope: TenantScope, limit?: number): Promise<DraftSchedule[]>;
+  getScheduledDraftsForPublishing(scope: TenantScope, limit?: number, until?: Date): Promise<DraftSchedule[]>;
   updateDraftScheduleStatus(scope: TenantScope, scheduleId: string, status: string, lastError?: string): Promise<DraftSchedule | undefined>;
   cancelDraftSchedule(scope: TenantScope, draftId: string): Promise<void>;
   markDraftAsPublished(scope: TenantScope, draftId: string): Promise<DraftSchedule | undefined>;
@@ -1779,7 +1779,8 @@ export class DatabaseStorage implements IStorage {
     });
   }
 
-  async getScheduledDraftsForPublishing(scope: TenantScope, limit = 50): Promise<DraftSchedule[]> {
+  /** Schedules with a target still to send, due now or, given `until`, due by then. */
+  async getScheduledDraftsForPublishing(scope: TenantScope, limit = 50, until?: Date): Promise<DraftSchedule[]> {
     return scoped(scope, (tx) => tx
       .select()
       .from(draftSchedules)
@@ -1788,7 +1789,7 @@ export class DatabaseStorage implements IStorage {
           eq(draftSchedules.tenantId, scope.tenantId),
           ownedSchedule(scope),
           inArray(draftSchedules.status, ["scheduled", "queued", "publishing"]),
-          gte(sql`NOW()`, draftSchedules.scheduledPublishAt),
+          until ? lte(draftSchedules.scheduledPublishAt, until) : gte(sql`NOW()`, draftSchedules.scheduledPublishAt),
           sql`(exists (select 1 from ${draftScheduleTargets} where ${draftScheduleTargets.draftScheduleId} = ${draftSchedules.id}
             and ${draftScheduleTargets.tenantId} = ${scope.tenantId} and ${draftScheduleTargets.status} in ('scheduled', 'queued'))
             or (${draftSchedules.status} = 'scheduled' and not exists (select 1 from ${draftScheduleTargets} where ${draftScheduleTargets.draftScheduleId} = ${draftSchedules.id})))`,

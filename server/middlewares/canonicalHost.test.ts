@@ -32,6 +32,7 @@ describe("canonicalHostRedirect", () => {
     expect((await request(app).get("/pricing").set("Host", "tsp-app-abc.a.run.app")).status).toBe(200);
     expect((await request(app).get("/api/health").set("Host", "thesocialpundit.com")).status).toBe(200);
     expect((await request(app).get("/readyz").set("Host", "thesocialpundit.com")).status).toBe(200);
+    expect((await request(app).get("/livez").set("Host", "thesocialpundit.com")).status).toBe(200);
     expect((await request(app).post("/pricing").set("Host", "thesocialpundit.com")).status).toBe(200);
   });
 });

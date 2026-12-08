@@ -19,7 +19,8 @@ describe("scheduler function configuration", () => {
     const config = schedulerConfig(service(app));
     expect(config.secrets).toEqual(["DATABASE_URL=DATABASE_URL_APP:4", "REDIS_URL=REDIS_URL:latest", "RESEND_API_KEY=RESEND_API_KEY:latest", "APP_URL=APP_URL:latest"]);
     expect(config.env).toEqual({ RESEND_FROM_EMAIL: "Pundit <hello@example.test>", PUBLISHING_MODE: "live",
-      ADMIN_ROLLUPS_ENABLED: "true", NODE_ENV: "production", BACKGROUND_JOBS_ENABLED: "true", DB_POOL_MAX: "3" });
+      ADMIN_ROLLUPS_ENABLED: "true", NODE_ENV: "production", BACKGROUND_JOBS_ENABLED: "true", DB_POOL_MAX: "3",
+      CRON_PUBLISH_INTERVAL: "1", CRON_EMAIL_INTERVAL: "1" });
     expect(config.jobs).toEqual([{ name: "publish", cron: "*/1 * * * *" }, { name: "email-communications", cron: "*/1 * * * *" },
       { name: "admin-rollups", cron: "*/15 * * * *" }, { name: "invitations", cron: "0 */1 * * *" }]);
   });
@@ -35,6 +36,21 @@ describe("scheduler function configuration", () => {
       .toEqual(["publish", "email-communications", "invitations"]);
     expect(schedulerConfig(service([...app, { name: "EMAIL_PLANNING_ENABLED", value: "true" }])).jobs.map(job => job.name))
       .toContain("email-planning");
+  });
+
+  it("runs the publish sweep and email backstop hourly when the app sends each post to Cloud Tasks, and tells the function so", () => {
+    const hourly = [...app, { name: "CRON_PUBLISH_INTERVAL", value: "60" }, { name: "CRON_EMAIL_INTERVAL", value: "60" }];
+    const config = schedulerConfig(service(hourly), tasks);
+    expect(config.jobs).toEqual(expect.arrayContaining([{ name: "publish", cron: "0 */1 * * *" }, { name: "email-communications", cron: "0 */1 * * *" }]));
+    expect(config.env).toMatchObject({ CRON_PUBLISH_INTERVAL: "60", CRON_EMAIL_INTERVAL: "60", CLOUD_TASKS_JOBS: "publish" });
+  });
+
+  it("refuses an hourly publish sweep while the app does not send posts at their time", () => {
+    const always = app.filter(entry => entry.name !== "CLOUD_TASKS_JOBS");
+    expect(() => schedulerConfig(service([...always, { name: "CRON_PUBLISH_INTERVAL", value: "60" }]))).toThrow("delays posts");
+    expect(schedulerConfig(service([...always, { name: "CRON_PUBLISH_INTERVAL", value: "5" }])).env.CRON_PUBLISH_INTERVAL).toBe("5");
+    // Email may slow down in either mode: payment-failure emails go out when the webhook arrives.
+    expect(schedulerConfig(service([...always, { name: "CRON_EMAIL_INTERVAL", value: "60" }])).env.CRON_EMAIL_INTERVAL).toBe("60");
   });
 
   it("refuses to copy a credential held as a plain value, or to run without APP_URL", () => {

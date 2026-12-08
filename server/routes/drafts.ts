@@ -15,6 +15,7 @@ import { PUBLISHING_PLATFORM_KEYS as ALL_PLATFORM_KEYS, type PublishingMode } fr
 import { PublishingPolicyError } from "../services/publishing-policy";
 import { reconciliationSchema } from "@shared/publishing-reconciliation";
 import { enqueuePublishDraft, QueueUnavailableError } from "../jobs/queue";
+import { MAX_TASK_DELAY_MS, tasksFor } from "../jobs/cloud-tasks";
 import { handlePublishDraft, type PublishDraftJobData } from "../jobs/handlers/publish-draft";
 import { z } from "zod";
 import { TONE_VALUES } from "@shared/editorial";
@@ -124,6 +125,19 @@ async function dispatchScheduledTargets(scope: TenantScope, draftId: string, tar
     }
   }
   return { jobId: jobIds[0] ?? null, jobIds, results, status: jobIds.length ? "queued" : results.length ? "completed" : schedule.status };
+}
+
+/**
+ * Through Cloud Tasks, each post is sent as it is scheduled, held until its time, so it goes out on time while
+ * the scheduler sweeps only hourly and the database sleeps in between (jobs/scheduler.ts, publishHorizon).
+ * Best effort: a post this misses, or one beyond Cloud Tasks' 30-day reach, is sent by a later sweep.
+ */
+async function sendAtPublishTime(scope: TenantScope, schedule: Awaited<ReturnType<typeof storage.scheduleDraftPublish>>) {
+  if (!tasksFor("publish") || schedule.scheduledPublishAt.getTime() > Date.now() + MAX_TASK_DELAY_MS) return;
+  const sent = await Promise.allSettled(schedule.targets.filter(target => ["scheduled", "queued"].includes(target.status))
+    .map(target => enqueuePublishDraft({ ...scope, draftId: schedule.draftId, draftScheduleId: schedule.id, draftScheduleTargetId: target.id,
+      platform: target.platform, publishAt: schedule.scheduledPublishAt, attemptNumber: 1 })));
+  if (sent.some(result => result.status === "rejected")) console.error("[drafts] Publish task not sent; the scheduler's next sweep sends it");
 }
 
 export function registerDraftsRoutes(app: Express) {
@@ -417,6 +431,7 @@ export function registerDraftsRoutes(app: Express) {
 
       // Schedule the draft
       const schedule = await storage.scheduleDraftPublish(scope, draftId, publishAtDate, platforms, "schedule", consent);
+      await sendAtPublishTime(scope, schedule);
       const targets = await storage.getDraftScheduleTargets(scope, schedule.id);
 
       res.json({
@@ -465,7 +480,7 @@ export function registerDraftsRoutes(app: Express) {
           if (!draft) throw new ScheduleConflictError("Draft not found");
           // Bulk confirmation is one saved destination per draft. Never revive
           // an old cancelled cross-post's implicit destination set.
-          await storage.scheduleDraftPublish(scope, draftId, publishAtDate, [draft.platform], "schedule", consent.data);
+          await sendAtPublishTime(scope, await storage.scheduleDraftPublish(scope, draftId, publishAtDate, [draft.platform], "schedule", consent.data));
           scheduled.push(draftId);
         } catch (error) {
           console.error("Failed to schedule draft");
@@ -578,6 +593,7 @@ export function registerDraftsRoutes(app: Express) {
 
       // Reschedule
       const schedule = await storage.scheduleDraftPublish(scope, draftId, publishAtDate, platforms, "schedule", consent);
+      await sendAtPublishTime(scope, schedule);
       const targets = await storage.getDraftScheduleTargets(scope, schedule.id);
 
       res.json({

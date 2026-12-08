@@ -2,6 +2,7 @@ import { z } from "zod";
 import { redis } from "../lib/redis";
 import { queuePrefix } from "../lib/redis-options";
 import { articleSourcingEnabled } from "../lib/article-sourcing";
+import { SCHEDULER_JOB_SETTINGS } from "./scheduler-jobs";
 import type { AdminMonitoring } from "@shared/admin";
 
 const recordSchema = z.object({
@@ -53,8 +54,9 @@ function configuredTasks() {
       { name: "active", intervalMinutes: Number(process.env.CRON_REFRESH_INTERVAL || "360") },
       { name: "top", intervalMinutes: Number(process.env.CRON_REFRESH_TOPUSERS_INTERVAL || "30") },
     ] : []),
-    { name: "publish", intervalMinutes: Number(process.env.CRON_PUBLISH_INTERVAL || "1") },
-    { name: "email-communications", intervalMinutes: 1 },
+    // The same intervals the jobs run at, so an hourly job is not reported stale after a minute.
+    { name: "publish", intervalMinutes: SCHEDULER_JOB_SETTINGS.publish.minutes(process.env) },
+    { name: "email-communications", intervalMinutes: SCHEDULER_JOB_SETTINGS["email-communications"].minutes(process.env) },
   ];
   if (process.env.EMAIL_DIGEST_ENABLED === "true" && sourcing) tasks.push({ name: "email-digest", intervalMinutes: 1 });
   if (process.env.ADMIN_OPERATIONS_ENABLED === "true") tasks.push({ name: "admin-operations", intervalMinutes: 1 });

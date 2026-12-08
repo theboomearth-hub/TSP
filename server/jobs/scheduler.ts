@@ -1,5 +1,6 @@
 import cron from "node-cron";
 import { enqueueInboxRefresh, enqueuePublishDraft } from "./queue";
+import { tasksFor } from "./cloud-tasks";
 import { storage, type TenantScope } from "../storage";
 import { pool } from "../db";
 import { redis } from "../lib/redis";
@@ -120,10 +121,21 @@ async function refreshTopUsers(slot: number, assertConnected: () => Promise<void
   }
 }
 
+/**
+ * Through Cloud Tasks, a post is also sent ahead of its time and held there until then, so the sweep need not
+ * run every minute: each post due before the next two sweeps goes now, and one missed sweep makes nothing late.
+ * The schedule routes send each post as it is scheduled, which covers those set closer than a sweep away.
+ */
+export function publishHorizon(env: NodeJS.ProcessEnv = process.env, now = Date.now()): Date | undefined {
+  if (!tasksFor("publish", env)) return undefined;
+  return new Date(now + 2 * SCHEDULER_JOB_SETTINGS.publish.minutes(env) * 60_000);
+}
+
 export async function publishDueDrafts(assertConnected: () => Promise<void> = async () => undefined): Promise<void> {
+  const until = publishHorizon();
   for await (const scope of scopes()) {
     await assertConnected();
-    const schedules = await storage.getScheduledDraftsForPublishing(scope, 50);
+    const schedules = await storage.getScheduledDraftsForPublishing(scope, 50, until);
     for (const scheduled of schedules) {
       const targets = await storage.getDraftScheduleTargetsForPublishing(scope, scheduled.id);
       for (const target of targets) {

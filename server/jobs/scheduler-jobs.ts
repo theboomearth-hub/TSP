@@ -38,9 +38,10 @@ export const SCHEDULER_JOB_SETTINGS = {
   // The daily digest lists recent stories.
   "email-digest": { minutes: everyMinute, enabled: env => env.EMAIL_DIGEST_ENABLED === "true" && articleSourcingEnabled(env), external: false },
   /** Monday plan, weekly top picks (EMAIL_PLANNING_ENABLED) and watchlist alerts (EMAIL_WATCH_ALERTS_ENABLED); see jobs/email-planning.ts. */
-  "email-planning": { minutes: everyMinute, enabled: env => env.EMAIL_PLANNING_ENABLED === "true" || env.EMAIL_WATCH_ALERTS_ENABLED === "true", external: true },
-  // Billing outbox recovery is essential, independent of digest/marketing gates.
-  "email-communications": { minutes: everyMinute, enabled: always, external: true },
+  "email-planning": { minutes: setting("CRON_EMAIL_INTERVAL", 1), enabled: env => env.EMAIL_PLANNING_ENABLED === "true" || env.EMAIL_WATCH_ALERTS_ENABLED === "true", external: true },
+  // Billing outbox recovery is essential, independent of digest/marketing gates. Payment-failure emails go out
+  // when the webhook arrives, so this is their backstop: hourly (CRON_EMAIL_INTERVAL=60) lets the database sleep.
+  "email-communications": { minutes: setting("CRON_EMAIL_INTERVAL", 1), enabled: always, external: true },
   "admin-operations": { minutes: everyMinute, enabled: env => env.ADMIN_OPERATIONS_ENABLED === "true", external: false },
   "admin-rollups": { minutes: () => 15, enabled: env => env.ADMIN_ROLLUPS_ENABLED === "true", external: true },
   /** Retention cleanup for friend invitations (services/invitations-store.ts), once an hour. */

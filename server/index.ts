@@ -145,6 +145,12 @@ app.all("/api/auth/*", (req, res, next) => {
 
 setupSwagger(app);
 
+// The app answers, and nothing more: no database query, so a frequent uptime check lets Neon's compute sleep
+// (docs/production-cloud-run.md, "Cost"). Database trouble shows in /healthz, /readyz and the error-log alerts.
+app.get("/livez", (_req, res) => {
+  res.status(200).json({ status: "ok" });
+});
+
 // Liveness/readiness probe for the deploy platform — no auth, no Clerk dependency.
 app.get("/healthz", async (_req, res) => {
   try {
